@@ -20,7 +20,7 @@ export function generateCsrfToken(): string {
  * These are either login/registration flows that cannot have a CSRF token yet,
  * or client-auth endpoints that authenticate via API key + bearer (no cookies).
  */
-const CSRF_EXEMPT_PATHS = new Set([
+export const CSRF_EXEMPT_PATHS = new Set([
 	`${BASE_URL}/auth/login`, // initial login — no session yet
 	`${BASE_URL}/auth/register`, // registration — no session yet
 	`${BASE_URL}/auth/otp/verify`, // OTP verify — no session yet
