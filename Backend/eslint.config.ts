@@ -30,6 +30,7 @@ const config: Linter.Config[] = [
 				{
 					argsIgnorePattern: "^_",
 					varsIgnorePattern: "^_",
+					ignoreRestSiblings: true,
 				},
 			],
 			"@typescript-eslint/no-explicit-any": "warn",
@@ -39,12 +40,19 @@ const config: Linter.Config[] = [
 			"@typescript-eslint/no-misused-promises": "error",
 
 			// General
-			"no-console": ["warn", { allow: ["warn", "error","info","log"] }],
+			"no-console": ["warn", { allow: ["warn", "error", "info", "log"] }],
 			"no-debugger": "error",
 			"prefer-const": "error",
 			"no-var": "error",
-			"eqeqeq": ["error", "always"],
-			"curly": ["error", "all"],
+			eqeqeq: ["error", "always"],
+			curly: ["error", "multi-line"],
+		},
+	},
+	{
+		// Exclude test files from no-floating-promises
+		files: ["**/*.test.ts"],
+		rules: {
+			"@typescript-eslint/no-floating-promises": "off",
 		},
 	},
 	{
@@ -63,8 +71,8 @@ const config: Linter.Config[] = [
 			"no-debugger": "error",
 			"prefer-const": "error",
 			"no-var": "error",
-			"eqeqeq": ["error", "always"],
-			"curly": ["error", "all"],
+			eqeqeq: ["error", "always"],
+			curly: ["error", "multi-line"],
 		},
 	},
 ];
