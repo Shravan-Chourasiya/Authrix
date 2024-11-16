@@ -50,8 +50,11 @@ export const tokenMiddlewareResponse = (
 };
 
 /**
- * Set CSRF token header, and also include it in the response body
- * if the request is from Postman (no way to read custom headers in Postman easily).
+ * Set CSRF token header and include it in the response body.
+ *
+ * The header X-CSRF-Token is exposed via CORS config (cors.config.ts) so the
+ * frontend can read it. The token is also included in the JSON body for
+ * convenience and compatibility with tools that cannot read custom headers.
  */
 export function sendCsrfResponse(
 	req: Request,
@@ -60,11 +63,10 @@ export function sendCsrfResponse(
 	statusCode: number,
 	body: object,
 ): void {
-	const isPostman = req.headers["user-agent"]?.startsWith("PostmanRuntime/");
-
 	res.setHeader("X-CSRF-Token", csrfToken);
 
-	if (isPostman && body) {
+	// Always add csrfToken to the body when the body is a plain object
+	if (body && typeof body === "object") {
 		(body as Record<string, unknown>).csrfToken = csrfToken;
 	}
 

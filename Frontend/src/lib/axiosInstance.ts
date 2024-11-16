@@ -1,11 +1,16 @@
-import { REFRESH_TIMEOUT_MS, TOKEN_ERROR_STATUSES, API_ENDPOINTS } from "@/constants";
+import {
+	REFRESH_TIMEOUT_MS,
+	TOKEN_ERROR_STATUSES,
+	API_ENDPOINTS,
+} from "@/constants";
 import { config } from "@/utils/config";
-import {authStore} from "@/lib/zustandStore";
+import { authStore } from "@/lib/zustandStore";
 import axios from "axios";
 
-declare module 'axios' {
+declare module "axios" {
 	export interface AxiosRequestConfig {
 		_retry?: boolean;
+		_csrfRetry?: boolean;
 	}
 }
 
@@ -20,16 +25,45 @@ let failedQueue: Array<{
 	reject: (err: unknown) => void;
 }> = [];
 
-// CSRF token management
-let csrfToken: string | null = null;
+// ── CSRF token management ─────────────────────────────────────────────────────
+const CSRF_STORAGE_KEY = "authrix_csrf";
+
+/**
+ * Store the CSRF token in localStorage. Falls back to in-memory if localStorage
+ * is unavailable (e.g. private browsing or SSR context).
+ */
+let csrfTokenMemory: string | null = null;
+
+function getStoredCsrfToken(): string | null {
+	try {
+		return localStorage.getItem(CSRF_STORAGE_KEY) ?? csrfTokenMemory;
+	} catch {
+		return csrfTokenMemory;
+	}
+}
+
+function setStoredCsrfToken(token: string | null): void {
+	csrfTokenMemory = token;
+	try {
+		if (token === null) {
+			localStorage.removeItem(CSRF_STORAGE_KEY);
+		} else {
+			localStorage.setItem(CSRF_STORAGE_KEY, token);
+		}
+	} catch {
+		// Fall back to memory-only if localStorage is unavailable
+	}
+}
 
 export function setCsrfToken(token: string | null): void {
-	csrfToken = token;
+	setStoredCsrfToken(token);
 }
 
 export function getCsrfToken(): string | null {
-	return csrfToken;
+	return getStoredCsrfToken();
 }
+
+// ──────────────────────────────────────────────────────────────────────────────
 
 const processQueue = (error: unknown = null): void => {
 	failedQueue.forEach((entry) =>
@@ -45,7 +79,7 @@ const waitForRefresh = (): Promise<void> =>
 
 const refreshToken = (): Promise<void> => {
 	let timeoutId: ReturnType<typeof setTimeout>;
-	
+
 	const refresh = apiInstance
 		.post(API_ENDPOINTS.AUTH.TOKEN_REFRESH)
 		.then(() => {
@@ -66,31 +100,65 @@ const refreshToken = (): Promise<void> => {
 const MUTATING_METHODS = new Set(["post", "put", "patch", "delete"]);
 
 apiInstance.interceptors.request.use((config) => {
-	if (csrfToken && config.method && MUTATING_METHODS.has(config.method)) {
-		config.headers["x-csrf-token"] = csrfToken;
+	// Read CSRF token from storage at request time (supports page reloads)
+	const token = getStoredCsrfToken();
+	if (token && config.method && MUTATING_METHODS.has(config.method)) {
+		config.headers["x-csrf-token"] = token;
 	}
 	return config;
 });
 
 apiInstance.interceptors.response.use(
 	(response) => {
-		// Capture CSRF token from login / token-refresh responses
-		const incomingToken = response.headers["x-csrf-token"];
+		// Capture CSRF token from header or body
+		const headerToken = response.headers["x-csrf-token"];
+		const bodyToken =
+			response.data?.csrfToken ?? response.data?.data?.csrfToken;
+		const incomingToken = headerToken || bodyToken;
+
 		if (incomingToken) {
-			csrfToken = incomingToken;
+			setStoredCsrfToken(incomingToken);
 		}
 		return response;
 	},
 	async (error) => {
 		const originalRequest = error.config;
-		
+
 		if (!originalRequest) {
 			return Promise.reject(error);
 		}
-		
-		const status: number = error.response?.status;
-		const isTokenError: boolean = error.response?.data?.data?.requiresReAuth === true;
 
+		const status: number = error.response?.status;
+		const errorCode: string | undefined = error.response?.data?.data?.error;
+		const isTokenError: boolean =
+			error.response?.data?.data?.requiresReAuth === true;
+
+		// ── CSRF recovery ───────────────────────────────────────────────────────
+		// If we get CsrfMissing or CsrfInvalid, try to resync the token from
+		// GET /auth/me once, then retry the original request once.
+		const isCsrfError =
+			status === 403 &&
+			(errorCode === "CsrfMissing" || errorCode === "CsrfInvalid");
+
+		if (
+			isCsrfError &&
+			!originalRequest._csrfRetry &&
+			originalRequest.url !== API_ENDPOINTS.USER.IS_USER &&
+			originalRequest.url !== API_ENDPOINTS.AUTH.TOKEN_REFRESH
+		) {
+			originalRequest._csrfRetry = true;
+			try {
+				// Resync CSRF token from /auth/me
+				await apiInstance.get(API_ENDPOINTS.USER.IS_USER);
+				// Token is captured by the response interceptor above; retry original
+				return apiInstance(originalRequest);
+			} catch {
+				// If resync fails, fall through to normal error handling
+				return Promise.reject(error);
+			}
+		}
+
+		// ── Token refresh logic (existing) ──────────────────────────────────────
 		const shouldAttemptRefresh =
 			TOKEN_ERROR_STATUSES.has(status) &&
 			isTokenError &&
@@ -120,11 +188,14 @@ apiInstance.interceptors.response.use(
 			return apiInstance(originalRequest);
 		} catch (refreshError) {
 			processQueue(refreshError);
-			
+
+			// Clear CSRF token on logout
+			setStoredCsrfToken(null);
+
 			// Update Zustand store to log user out (without redirect)
 			authStore.getState().setAuthenticated(false);
 			authStore.getState().setUser(null);
-			
+
 			return Promise.reject(refreshError);
 		} finally {
 			tokenRefreshInProgress = false;
