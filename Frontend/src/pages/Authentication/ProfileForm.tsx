@@ -41,7 +41,7 @@ const ProfileForm = () => {
         setAvatarUrl(user.profile.avatarUrl || store.getAvatarUrl());
       }
     }
-  }, [user]);
+  }, [user, store]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

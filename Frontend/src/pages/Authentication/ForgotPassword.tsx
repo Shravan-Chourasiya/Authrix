@@ -4,8 +4,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/Input"
 import { AuthLayout } from "@/components/Layout/AuthLayout"
-import { apiInstance } from "@/lib/axiosInstance"
-import { API_ENDPOINTS } from "@/constants"
+import * as authApi from "@/api/auth"
 
 const ForgotPassword = () => {
   const [email, setEmail] = useState("")
@@ -23,14 +22,11 @@ const ForgotPassword = () => {
     }
     try {
       setLoading(true)
-      await apiInstance.post(API_ENDPOINTS.AUTH.FORGOT_PASSWORD, { email: address })
+      await authApi.forgotPassword({ email: address })
       toast.success("We sent a verification code to that address.")
       navigate("/reset-password", { state: { email: address } })
     } catch (err) {
-      setError(
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Could not start the password reset."
-      )
+      setError(authApi.getErrorMessage(err, "Could not start the password reset."))
     } finally {
       setLoading(false)
     }

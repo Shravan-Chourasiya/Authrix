@@ -5,17 +5,20 @@ import { OTPInput } from "@/components/ui/OTPInput"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/Input"
 import { AuthLayout } from "@/components/Layout/AuthLayout"
-import { apiInstance } from "@/lib/axiosInstance"
-import { API_ENDPOINTS, AUTH_OTP_PURPOSES } from "@/constants"
+import * as authApi from "@/api/auth"
+import { AUTH_OTP_PURPOSES } from "@/constants"
 
 const RESEND_COOLDOWN_SECONDS = 30
 
 const VerifyEmail = () => {
   const location = useLocation()
   const navigate = useNavigate()
-  const stateEmail = (location.state as { email?: string } | null)?.email ?? ""
+  const state = location.state as { email?: string; password?: string } | null
+  const stateEmail = state?.email ?? ""
+  const statePassword = state?.password ?? ""
 
   const [email, setEmail] = useState(stateEmail)
+  const [password, setPassword] = useState(statePassword)
   const [code, setCode] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -42,20 +45,22 @@ const VerifyEmail = () => {
       setError("Enter the email address you registered with.")
       return
     }
+    if (!password.trim()) {
+      setError("Password is required to complete registration.")
+      return
+    }
     try {
       setLoading(true)
-      await apiInstance.post(
-        API_ENDPOINTS.AUTH.VERIFY_OTP,
-        { otp: code, email: email.trim() },
-        { params: { purpose: AUTH_OTP_PURPOSES.VERIFY_EMAIL_REGISTER } }
-      )
+      // AUTH-M8: verification now requires the password to be set at this step
+      await authApi.verifyEmail({
+        otp: code,
+        email: email.trim(),
+        password: password.trim(),
+      })
       toast.success("Email verified. You can sign in now.")
       navigate("/login", { replace: true })
     } catch (err) {
-      setError(
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "That code was not accepted."
-      )
+      setError(authApi.getErrorMessage(err, "That code was not accepted."))
     } finally {
       setLoading(false)
     }
@@ -69,19 +74,15 @@ const VerifyEmail = () => {
     setError(null)
     try {
       setResending(true)
-      await apiInstance.post(
-        API_ENDPOINTS.AUTH.RESEND_OTP,
-        { email: email.trim() },
-        { params: { purpose: AUTH_OTP_PURPOSES.VERIFY_EMAIL_REGISTER } }
-      )
+      await authApi.resendOtp({
+        email: email.trim(),
+        purpose: AUTH_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
+      })
       toast.success("A new code is on its way.")
       setCountdown(RESEND_COOLDOWN_SECONDS)
       setCode("")
     } catch (err) {
-      setError(
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Could not resend the code."
-      )
+      setError(authApi.getErrorMessage(err, "Could not resend the code."))
     } finally {
       setResending(false)
     }
@@ -105,6 +106,17 @@ const VerifyEmail = () => {
           onChange={(e) => setEmail(e.target.value)}
           placeholder="jane@company.com"
           autoComplete="email"
+          required
+        />
+
+        <Input
+          type="password"
+          label="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Your password"
+          autoComplete="new-password"
+          hint="Set your password to complete registration."
           required
         />
 

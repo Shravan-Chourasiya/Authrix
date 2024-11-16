@@ -5,21 +5,16 @@ import { OTPInput } from "@/components/ui/OTPInput"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/Input"
 import { AuthLayout } from "@/components/Layout/AuthLayout"
-import { apiInstance } from "@/lib/axiosInstance"
-import {
-  API_ENDPOINTS,
-  AUTH_OTP_PURPOSES,
-  PASSWORD_MIN_LENGTH,
-} from "@/constants"
+import * as authApi from "@/api/auth"
+import { PASSWORD_MIN_LENGTH } from "@/constants"
 
 type Step = "verify" | "password"
 
 /**
- * Password reset is a two-step contract:
- *   1. POST /auth/otp/verify?purpose=fr-pa  { otp, email } -> { userId, userEmail }
- *   2. POST /auth/password/forgot/reset     { userId, userEmail, newPassword }
- * The userId is only obtainable from step 1, so the steps cannot be split across
- * separate page loads without losing it.
+ * Password reset flow (Phase 2 / AUTH-C1):
+ *   1. POST /auth/otp/verify?purpose=fr-pa  { otp, email } -> { resetToken }
+ *   2. POST /auth/password/forgot/reset     { resetToken, newPassword }
+ * The resetToken is single-use and expires in 10 minutes.
  */
 const ResetPassword = () => {
   const location = useLocation()
@@ -29,7 +24,7 @@ const ResetPassword = () => {
   const [step, setStep] = useState<Step>("verify")
   const [email, setEmail] = useState(stateEmail)
   const [code, setCode] = useState("")
-  const [userId, setUserId] = useState<string | null>(null)
+  const [resetToken, setResetToken] = useState<string | null>(null)
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [loading, setLoading] = useState(false)
@@ -48,25 +43,22 @@ const ResetPassword = () => {
     }
     try {
       setLoading(true)
-      const res = await apiInstance.post(
-        API_ENDPOINTS.AUTH.VERIFY_OTP,
-        { otp: code, email: email.trim() },
-        { params: { purpose: AUTH_OTP_PURPOSES.FORGOT_PASSWORD } }
-      )
-      const returnedId = res.data?.data?.userId
-      if (!returnedId) {
+      // Verify OTP returns a single-use resetToken
+      const res = await authApi.verifyForgotPasswordOtp({
+        email: email.trim(),
+        otp: code,
+      })
+      const token = res.data?.resetToken
+      if (!token) {
         setError(
-          "The server verified the code but did not return a reset handle. Restart the reset flow."
+          "The server verified the code but did not return a reset token. Please try again."
         )
         return
       }
-      setUserId(String(returnedId))
+      setResetToken(String(token))
       setStep("password")
     } catch (err) {
-      setError(
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "That code was not accepted."
-      )
+      setError(authApi.getErrorMessage(err, "That code was not accepted."))
     } finally {
       setLoading(false)
     }
@@ -83,24 +75,20 @@ const ResetPassword = () => {
       setError("Passwords do not match")
       return
     }
-    if (!userId) {
+    if (!resetToken) {
       setError("Restart the reset flow — the verification step is incomplete.")
       return
     }
     try {
       setLoading(true)
-      await apiInstance.post(API_ENDPOINTS.AUTH.RESET_PASSWORD, {
-        userId,
-        userEmail: email.trim(),
+      await authApi.resetPassword({
+        resetToken,
         newPassword: password,
       })
       toast.success("Password reset. You can sign in now.")
       navigate("/login", { replace: true })
     } catch (err) {
-      setError(
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Could not reset your password."
-      )
+      setError(authApi.getErrorMessage(err, "Could not reset your password."))
     } finally {
       setLoading(false)
     }

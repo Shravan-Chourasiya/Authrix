@@ -4,9 +4,8 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/Input"
 import { AuthLayout } from "@/components/Layout/AuthLayout"
-import { apiInstance } from "@/lib/axiosInstance"
+import * as authApi from "@/api/auth"
 import {
-  API_ENDPOINTS,
   PASSWORD_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
@@ -47,18 +46,21 @@ const Signup = () => {
       setLoading(true)
       // The backend's register schema is exactly { username, email, password };
       // it responds by emailing a verification OTP.
-      await apiInstance.post(API_ENDPOINTS.AUTH.REGISTER, {
+      await authApi.register({
         username: name,
         email: email.trim(),
         password,
       })
       toast.success("Account created. Check your email for the verification code.")
-      navigate("/verify-email", { state: { email: email.trim() } })
+      // Pass email AND password to VerifyEmail so it can complete registration (AUTH-M8)
+      navigate("/verify-email", {
+        state: {
+          email: email.trim(),
+          password, // Required at verification time
+        }
+      })
     } catch (err) {
-      setError(
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Could not create your account."
-      )
+      setError(authApi.getErrorMessage(err, "Could not create your account."))
     } finally {
       setLoading(false)
     }
