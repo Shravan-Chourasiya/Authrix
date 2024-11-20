@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import type {
 	UserDocument,
-	UserType,
+	UserType as _UserType,
 	UserStaticMethods,
 } from "../../../types/mongoModels/user.type.js";
 import * as crypto from "crypto";
@@ -354,8 +354,9 @@ userSchema.pre("save", async function () {
 	// that is a bug in the caller, but we must not double-hash it.
 	// The correct fix is to always call hashPassword() before assigning.
 	// We detect a real bcrypt hash by its $2a/$2b prefix AND length (60 chars).
-	if (this.passwordHash.startsWith("$2") && this.passwordHash.length === 60)
+	if (this.passwordHash.startsWith("$2") && this.passwordHash.length === 60) {
 		return;
+	}
 	this.passwordHash = await bcrypt.hash(
 		this.passwordHash,
 		AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS,

@@ -16,11 +16,11 @@ import {
 } from "../../../constants.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import type {
-	SubscriptionDocument,
+	SubscriptionDocument as _SubscriptionDocument,
 	SubscriptionStaticMethods,
 } from "../../../types/mongoModels/subscription.type.js";
 import type {
-	UserDocument,
+	UserDocument as _UserDocument,
 	UserStaticMethods,
 } from "../../../types/mongoModels/user.type.js";
 import type {
@@ -76,9 +76,7 @@ async function applySubscription(
 		paymentStatus: "Completed" as const,
 	};
 
-	const existing = await subscriptionModel
-		.findOne({ userId })
-		.session(session);
+	const existing = await subscriptionModel.findOne({ userId }).session(session);
 	if (existing) {
 		await existing.updateOne(
 			{
@@ -250,7 +248,11 @@ const freePlanBuyController = async (
 	return res
 		.status(200)
 		.json(
-			standardResponse(true, "Free subscription activated successfully", updated),
+			standardResponse(
+				true,
+				"Free subscription activated successfully",
+				updated,
+			),
 		);
 };
 
@@ -270,12 +272,14 @@ export const buySubscriptionController = async (
 
 		// AUTH-L4: use req.userID set by middleware, not re-verify the cookie
 		const userId = req.userID;
-		if (!userId)
+		if (!userId) {
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
+		}
 
 		const userData = await userModel.findById(userId);
-		if (!userData)
+		if (!userData) {
 			return res.status(404).json(standardResponse(false, "User not found"));
+		}
 
 		if (subscriptionPlanDetails.planName === "Free") {
 			return await freePlanBuyController(
@@ -287,10 +291,11 @@ export const buySubscriptionController = async (
 		}
 
 		const expectedPlan = SUBSCRIPTION_PLANS[subscriptionPlanDetails.planName];
-		if (!expectedPlan)
+		if (!expectedPlan) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Invalid subscription plan"));
+		}
 
 		// Zod already validates price/duration; double-check server-side
 		if (
@@ -334,10 +339,11 @@ export const buySubscriptionController = async (
 			SUBSCRIPTION_CONSTANTS.CURRENCY,
 			`receipt_${userId}_${Date.now()}`,
 		);
-		if (!razorpayOrder)
+		if (!razorpayOrder) {
 			return res
 				.status(500)
 				.json(standardResponse(false, "Failed to create Razorpay order"));
+		}
 
 		await paymentOrderModel.create({
 			orderId: razorpayOrder.id,
@@ -405,8 +411,9 @@ export const verifySubscriptionPayment = async (
 
 		// AUTH-L4: use req.userID set by middleware
 		const userId = req.userID;
-		if (!userId)
+		if (!userId) {
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
+		}
 
 		// PAY-L1: timingSafeEqual is now inside verifyRazorpaySignature
 		const isValid = verifyRazorpaySignature(
@@ -414,15 +421,18 @@ export const verifySubscriptionPayment = async (
 			razorpayPaymentId,
 			razorpaySignature,
 		);
-		if (!isValid)
+		if (!isValid) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Invalid payment signature"));
+		}
 
 		// Check ownership before asking Razorpay for the payment details.
-		const pendingOrder = await paymentOrderModel.findOne(
-			{ orderId: razorpayOrderId, userId, status: "Created" },
-		);
+		const pendingOrder = await paymentOrderModel.findOne({
+			orderId: razorpayOrderId,
+			userId,
+			status: "Created",
+		});
 		if (!pendingOrder) {
 			return res
 				.status(409)
@@ -457,7 +467,9 @@ export const verifySubscriptionPayment = async (
 			});
 			return res
 				.status(502)
-				.json(standardResponse(false, "Could not confirm payment with Razorpay"));
+				.json(
+					standardResponse(false, "Could not confirm payment with Razorpay"),
+				);
 		}
 
 		if (
@@ -469,12 +481,15 @@ export const verifySubscriptionPayment = async (
 		) {
 			return res
 				.status(400)
-				.json(standardResponse(false, "Payment details do not match the order"));
+				.json(
+					standardResponse(false, "Payment details do not match the order"),
+				);
 		}
 
 		const user = await userModel.findById(userId);
-		if (!user)
+		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
+		}
 
 		// Consume the order and update both subscription records atomically.
 		const paymentMethod = rzpPayment["method"];
@@ -516,25 +531,28 @@ export const razorpayWebhookHandler = async (
 ) => {
 	try {
 		const signature = req.get("x-razorpay-signature");
-		if (!signature)
+		if (!signature) {
 			return res
 				.status(401)
 				.json(standardResponse(false, "Missing webhook signature"));
+		}
 
 		// PAY-M2: req.body is a raw Buffer (express.raw applied in the router)
 		const rawBody = req.body as Buffer;
-		if (!Buffer.isBuffer(rawBody))
+		if (!Buffer.isBuffer(rawBody)) {
 			return res.status(400).json(standardResponse(false, "Invalid body"));
+		}
 
 		const isValid = verifyRazorpayWebhookSignature(
 			rawBody,
 			signature,
 			config.RAZORPAY_WEBHOOK_SECRET,
 		);
-		if (!isValid)
+		if (!isValid) {
 			return res
 				.status(401)
 				.json(standardResponse(false, "Invalid webhook signature"));
+		}
 
 		let event: {
 			event: string;
@@ -554,7 +572,11 @@ export const razorpayWebhookHandler = async (
 				.status(400)
 				.json(standardResponse(false, "Invalid webhook payload"));
 		}
-		if (!event || typeof event !== "object" || typeof event.event !== "string") {
+		if (
+			!event ||
+			typeof event !== "object" ||
+			typeof event.event !== "string"
+		) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Invalid webhook payload"));

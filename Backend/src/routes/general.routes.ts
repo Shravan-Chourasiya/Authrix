@@ -5,6 +5,10 @@ import { createMiddlewareWrapper } from "../utils/middlewareWrapper.js";
 import { asyncErrorHandler } from "../utils/asynchandler.utils.js";
 import { ZodValidatorMiddleware } from "../middlewares/zodvalidation.middleware.js";
 import { contactUsSchema } from "../libs/zod/general.zodschema.js";
+import {
+	contactLimiter,
+	usernameCheckLimiter,
+} from "../middlewares/ratelimiting.middleware.js";
 
 export function createGeneralRouter({
 	userModel,
@@ -21,19 +25,25 @@ export function createGeneralRouter({
 	const router = express.Router();
 
 	router.get("/auth/me", accessTokenHandler, (req, res, next) =>
-		generalRouter.isUserController(req, res, next, userModel),
+		generalRouter.isUserController(req, res, next, userModel, sessionModel),
 	);
 
 	router.get("/health", (req, res, next) =>
 		generalRouter.healthCheckController(req, res, next),
 	);
 
-	router.post("/contact", ZodValidatorMiddleware(contactUsSchema), (req, res, next) =>
-		generalRouter.contactUsEmailController(req, res, next),
+	router.post(
+		"/contact",
+		contactLimiter,
+		ZodValidatorMiddleware(contactUsSchema),
+		(req, res, next) => generalRouter.contactUsEmailController(req, res, next),
 	);
 
-	router.get("/auth/username/available", (req, res, next) =>
-		generalRouter.checkUsernameController(req, res, next, userModel),
+	router.get(
+		"/auth/username/available",
+		usernameCheckLimiter,
+		(req, res, next) =>
+			generalRouter.checkUsernameController(req, res, next, userModel),
 	);
 
 	return router;

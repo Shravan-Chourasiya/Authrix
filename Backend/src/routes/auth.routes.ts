@@ -182,8 +182,8 @@ export function createAuthRouter({
 	router.patch(
 		"/account/profile",
 		accessTokenHandler,
-		fileUploadMiddleware,
 		profileUpdateLimiter,
+		fileUploadMiddleware,
 		ZodValidatorMiddleware(profileUpdateSchema),
 		(req, res, next) =>
 			authControllers.updateProfile(req, res, next, userModel),

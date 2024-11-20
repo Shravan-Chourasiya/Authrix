@@ -15,5 +15,5 @@ export type ClientSession = {
 
 export type ClientSessionDocument = mongoose.HydratedDocument<ClientSession>;
 
-export interface ClientSessionStaticMethods
-	extends mongoose.Model<ClientSession> {}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface ClientSessionStaticMethods extends mongoose.Model<ClientSession> {}

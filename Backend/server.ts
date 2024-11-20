@@ -25,17 +25,23 @@ const server = app.listen(config.PORT, () => {
 // Graceful shutdown — let in-flight requests finish, then close Redis + HTTP.
 async function shutdown(signal: string, exitCode = 0) {
 	logger.info(`\n${signal} received. Shutting down gracefully...`);
-	server.close(async () => {
-		try {
-			await redisClient.quit();
-		} catch (err) {
-			logger.error("Error closing Redis:", { err });
-		}
-		process.exit(exitCode);
+	server.close(() => {
+		void (async () => {
+			try {
+				await redisClient.quit();
+			} catch (err) {
+				logger.error("Error closing Redis:", { err });
+			}
+			process.exit(exitCode);
+		})();
 	});
 	// Force-exit if connections refuse to drain
 	setTimeout(() => process.exit(exitCode || 1), 10000).unref();
 }
 
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => {
+	void shutdown("SIGTERM");
+});
+process.on("SIGINT", () => {
+	void shutdown("SIGINT");
+});

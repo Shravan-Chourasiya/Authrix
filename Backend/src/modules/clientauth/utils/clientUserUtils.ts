@@ -4,7 +4,12 @@ import type { ClientUser } from "../types/userMongo.type.js";
 
 // Strip sensitive fields before returning user data to client
 export const sanitizeUser = (user: ClientUser) => {
-	const { passwordHash, lastPassword, twoFactorSecret, ...safe } = user;
+	const {
+		passwordHash: _passwordHash,
+		lastPassword: _lastPassword,
+		twoFactorSecret: _twoFactorSecret,
+		...safe
+	} = user;
 	return safe;
 };
 

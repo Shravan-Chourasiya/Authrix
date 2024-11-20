@@ -155,7 +155,7 @@ function createSubscriptionModel(existing?: Record<string, unknown>) {
 			$push: { transactionHistory: Record<string, unknown> };
 		}): Promise<void>;
 	};
-	let current: SubscriptionMockDocument | null = existing
+	const current: SubscriptionMockDocument | null = existing
 		? { ...existing, updateOne: async () => {} }
 		: null;
 	if (current) {

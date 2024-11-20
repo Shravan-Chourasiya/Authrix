@@ -10,7 +10,7 @@ import {
 } from "../utils/rollupAggregations.js";
 import { verifyAccessToken } from "../utils/jwt.utils.js";
 
-type RollupModels = {
+type _RollupModels = {
 	Rollup5m: Model<IRollupBucket>;
 	Rollup1h: Model<IRollupBucket>;
 	Rollup1d: Model<IRollupBucket>;

@@ -8,7 +8,7 @@ import type { UpdatePatch } from "../utils/clientUserUtils.js";
 import {
 	AUTH_CONSTANTS,
 	CLIENT_OTP_PURPOSES,
-	CLIENT_REDIS_PREFIXES,
+	CLIENT_REDIS_PREFIXES as _CLIENT_REDIS_PREFIXES,
 } from "../../../constants.js";
 import { DUMMY_PASSWORD_HASH } from "../../../utils/dummyHash.utils.js";
 import type {

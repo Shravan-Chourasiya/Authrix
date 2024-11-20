@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { isIP } from "net";
+import { isIP as _isIP } from "net";
 
 export const apiKeyCreationSchema = z.object({
 	name: z.string().min(5).max(50),

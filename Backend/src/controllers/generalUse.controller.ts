@@ -6,18 +6,23 @@ import { contactUsSchema } from "../libs/zod/general.zodschema.js";
 import * as z from "zod";
 import {
 	sendContactUsEmail,
-	sendVerificationEmail,
+	sendVerificationEmail as _sendVerificationEmail,
 } from "../services/nodemailer.service.js";
 import { getContactUsHTML } from "../utils/nodemailer.utils.js";
 import {
 	isUserResponse,
 	standardResponse,
+	sendCsrfResponse,
 } from "../utils/apiResponse.utils.js";
 import { Model } from "mongoose";
 import {
 	UserDocument,
 	UserStaticMethods,
 } from "../types/mongoModels/user.type.js";
+import {
+	SessionDocument,
+	SessionStaticMethods,
+} from "../types/mongoModels/session.type.js";
 import { verifyAccessToken } from "../utils/jwt.utils.js";
 
 export const isUserController = async (
@@ -25,6 +30,7 @@ export const isUserController = async (
 	res: Response,
 	next: NextFunction,
 	userModel: Model<UserDocument, UserStaticMethods>,
+	sessionModel: Model<SessionDocument, SessionStaticMethods>,
 ) => {
 	try {
 		// This endpoint is protected by accessTokenHandler, so if we reach here, the user is verified
@@ -53,29 +59,48 @@ export const isUserController = async (
 					),
 				);
 		}
-		if (user.isPhoneVerified) {
-			const userObj = {
-				username: user.username,
-				email: user.email,
-				status: user.status,
-				role: user.role,
-				profile: user.profile,
-				phone: user.phone,
-			};
-			return res
-				.status(200)
-				.json(isUserResponse(true, "User is verified", true, userObj));
+
+		// Load the session to get the CSRF token
+		const session = await sessionModel
+			.findOne({
+				_id: decoded.sessionId,
+				status: "active",
+				isRevoked: false,
+			})
+			.select("+csrfToken");
+
+		const csrfToken = session?.csrfToken;
+
+		// Build user object
+		const userObj = user.isPhoneVerified
+			? {
+					username: user.username,
+					email: user.email,
+					status: user.status,
+					role: user.role,
+					profile: user.profile,
+					phone: user.phone,
+				}
+			: {
+					username: user.username,
+					email: user.email,
+					status: user.status,
+					role: user.role,
+					profile: user.profile,
+				};
+
+		// Return user data with or without the CSRF token
+		const responseBody = isUserResponse(
+			true,
+			"User is verified",
+			true,
+			userObj,
+		);
+
+		if (csrfToken) {
+			sendCsrfResponse(req, res, csrfToken, 200, responseBody);
 		} else {
-			const userObj = {
-				username: user.username,
-				email: user.email,
-				status: user.status,
-				role: user.role,
-				profile: user.profile,
-			};
-			return res
-				.status(200)
-				.json(isUserResponse(true, "User is verified", true, userObj));
+			res.status(200).json(responseBody);
 		}
 	} catch (error) {
 		next(error);

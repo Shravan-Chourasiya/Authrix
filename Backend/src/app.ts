@@ -5,6 +5,7 @@ import morgan from "morgan";
 import dbConnect, { getDbConnection } from "./configs/mongodb.init.js";
 import { config } from "./configs/app.config.js";
 import cors from "cors";
+import { corsOptions } from "./configs/cors.config.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
 import { apiRateLimiter } from "./middlewares/ratelimiting.middleware.js";
 import { createSubscriptionRouter } from "./routes/subscription.routes.js";
@@ -20,7 +21,6 @@ import { initClientUserModel } from "./modules/clientauth/schemas/userMongo.sche
 import { initClientSessionModel } from "./modules/clientauth/schemas/clientSession.schema.js";
 import { initRawEventModel } from "./modules/metrics/models/rawEvent.schema.js";
 import { createMetricsMiddleware } from "./middlewares/metricsCollector.middleware.js";
-import { createAdminMetricsMiddleware } from "./middlewares/adminMetricsCollector.middleware.js";
 import { initAdminEventModel } from "./modules/siteadmin/models/adminEvent.schema.js";
 import { initSecurityEventModel } from "./modules/siteadmin/models/securityEvent.schema.js";
 import { createSecurityMetricsMiddleware } from "./middlewares/securityMetricsCollector.middleware.js";
@@ -29,7 +29,10 @@ import { errorHandler } from "./middlewares/errorhandler.middleware.js";
 import { BASE_URL } from "./constants.js";
 import { initWatermarkModel } from "./modules/metrics/models/watermark.schema.js";
 import { createRollupModels } from "./modules/metrics/models/rollupData.schema.js";
-import { initRollupWorkers, initRollupSchedulers } from "./libs/bullmq/workers/metricsWorker.js";
+import {
+	initRollupWorkers,
+	initRollupSchedulers,
+} from "./libs/bullmq/workers/metricsWorker.js";
 import { createRollupProcessor } from "./libs/bullmq/controllers/metricsworkers.controller.js";
 import { logger } from "./utils/logger.utils.js";
 import { createDashboardRouter } from "./routes/dashboard.routes.js";
@@ -70,7 +73,7 @@ const paymentOrderModel = initPaymentOrderModel(TaskapiDb);
 const clientUserModel = initClientUserModel(TaskapiClientsDb);
 const clientSessionModel = initClientSessionModel(TaskapiClientsDb);
 const rawEventsClientModel = await initRawEventModel(TaskapiClientsDb);
-const rawEventModel = await initRawEventModel(TaskapiDb);
+const _rawEventModel = await initRawEventModel(TaskapiDb);
 const watermarkModel = initWatermarkModel(TaskapiClientsDb);
 const adminEventModel = initAdminEventModel(TaskapiDb);
 const securityEventModel = initSecurityEventModel(TaskapiDb);
@@ -174,15 +177,6 @@ const dashboardRouter: express.Router = createDashboardRouter({
 	Rollup1h,
 	Rollup1d,
 });
-// =================== Cors Configuration ===================
-
-const corsOptions = {
-	origin: config.ALLOWED_ORIGINS,
-	credentials: true,
-	//some legacy browsers (IE11, various SmartTVs) choke on 204
-	optionsSuccessStatus: 200,
-};
-
 // =================== Server level Middlwares ===================
 
 app.use(cookieParser());

@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import type {
 	SubscriptionDocument,
 	SubscriptionStaticMethods,
-	SubscriptionType,
+	SubscriptionType as _SubscriptionType,
 } from "../../../types/mongoModels/subscription.type.js";
 import { addCalendarMonths } from "../../../constants.js";
 

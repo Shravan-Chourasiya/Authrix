@@ -8,8 +8,11 @@ import {
 	adminSetUserPasswordSchema,
 	adminUserListQuerySchema,
 } from "../../../libs/zod/clientAdmin.zodschema.js";
-import type { ClientUser } from "../types/userMongo.type.js";
-import type { TenantStore, TenantUserRecord } from "../types/tenantStore.type.js";
+import type { ClientUser as _ClientUser } from "../types/userMongo.type.js";
+import type {
+	TenantStore,
+	TenantUserRecord,
+} from "../types/tenantStore.type.js";
 import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
 import { resolveClientId } from "../utils/clientAdminController.utils.js";
 import { clientUserUtils } from "../utils/clientUserUtils.js";
@@ -44,13 +47,15 @@ export async function getAllUsersList(
 		if (!clientId) return;
 		const parsedQuery = adminUserListQuerySchema.safeParse(req.query);
 		if (!parsedQuery.success) {
-			return res.status(400).json(
-				standardResponse(
-					false,
-					"Invalid pagination query",
-					parsedQuery.error.issues,
-				),
-			);
+			return res
+				.status(400)
+				.json(
+					standardResponse(
+						false,
+						"Invalid pagination query",
+						parsedQuery.error.issues,
+					),
+				);
 		}
 
 		const { limit, cursor } = parsedQuery.data;
@@ -59,14 +64,12 @@ export async function getAllUsersList(
 			limit,
 			...(cursor ? { cursor } : {}),
 		});
-		return res
-			.status(200)
-			.json(
-				standardResponse(true, "Users fetched successfully", {
-					...page,
-					items: page.items.map(toAdminUser),
-				}),
-			);
+		return res.status(200).json(
+			standardResponse(true, "Users fetched successfully", {
+				...page,
+				items: page.items.map(toAdminUser),
+			}),
+		);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -83,13 +86,15 @@ export async function getFilteredUsersList(
 		if (!clientId) return;
 		const parsedQuery = adminFilteredUserListQuerySchema.safeParse(req.query);
 		if (!parsedQuery.success) {
-			return res.status(400).json(
-				standardResponse(
-					false,
-					"Invalid user filter or pagination query",
-					parsedQuery.error.issues,
-				),
-			);
+			return res
+				.status(400)
+				.json(
+					standardResponse(
+						false,
+						"Invalid user filter or pagination query",
+						parsedQuery.error.issues,
+					),
+				);
 		}
 
 		const { status, limit, cursor } = parsedQuery.data;
@@ -99,14 +104,12 @@ export async function getFilteredUsersList(
 			...(cursor ? { cursor } : {}),
 			status,
 		});
-		return res
-			.status(200)
-			.json(
-				standardResponse(true, "Users fetched successfully", {
-					...page,
-					items: page.items.map(toAdminUser),
-				}),
-			);
+		return res.status(200).json(
+			standardResponse(true, "Users fetched successfully", {
+				...page,
+				items: page.items.map(toAdminUser),
+			}),
+		);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -145,10 +148,10 @@ export async function modifyUser(
 				"phoneNumber",
 			] as const) {
 				const value = userNewData.profile[field];
-			if (value !== undefined) {
-				updates[`profile.${field}`] =
-					field === "dateOfBirth" ? new Date(value) : value;
-			}
+				if (value !== undefined) {
+					updates[`profile.${field}`] =
+						field === "dateOfBirth" ? new Date(value) : value;
+				}
 			}
 		}
 
@@ -280,13 +283,15 @@ export async function setUserPassword(
 			user.lastPassword,
 		);
 		if (matchesCurrentPassword || matchesPreviousPassword) {
-			return res.status(400).json(
-				standardResponse(
-					false,
-					"New password must differ from the current and previous password",
-					null,
-				),
-			);
+			return res
+				.status(400)
+				.json(
+					standardResponse(
+						false,
+						"New password must differ from the current and previous password",
+						null,
+					),
+				);
 		}
 
 		const passwordHash = await clientUserUtils.hashPassword(newPassword);
@@ -309,26 +314,30 @@ export async function setUserPassword(
 			{ match: { passwordHash: user.passwordHash ?? null } },
 		);
 		if (!updatedUser) {
-			return res.status(409).json(
-				standardResponse(
-					false,
-					"User password changed concurrently; retry the request",
-					null,
-				),
-			);
+			return res
+				.status(409)
+				.json(
+					standardResponse(
+						false,
+						"User password changed concurrently; retry the request",
+						null,
+					),
+				);
 		}
 		await clientSessionModel.deleteMany({
 			clientId,
 			userId: user._id,
 		});
 
-		return res.status(200).json(
-			standardResponse(
-				true,
-				"User password updated successfully",
-				toAdminUser(updatedUser),
-			),
-		);
+		return res
+			.status(200)
+			.json(
+				standardResponse(
+					true,
+					"User password updated successfully",
+					toAdminUser(updatedUser),
+				),
+			);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -367,13 +376,15 @@ export async function deleteUser(
 			userId: deletedUser._id,
 		});
 
-		return res.status(200).json(
-			standardResponse(
-				true,
-				`User scheduled for deletion. Recovery window is ${AUTH_CONSTANTS.SOFT_DELETE_GRACE_PERIOD_DAYS} days.`,
-				toAdminUser(deletedUser),
-			),
-		);
+		return res
+			.status(200)
+			.json(
+				standardResponse(
+					true,
+					`User scheduled for deletion. Recovery window is ${AUTH_CONSTANTS.SOFT_DELETE_GRACE_PERIOD_DAYS} days.`,
+					toAdminUser(deletedUser),
+				),
+			);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -464,9 +475,11 @@ export async function unBlackListUser(
 			{ match: { status: "blacklisted" } },
 		);
 		if (!unBlacklistedUser) {
-			return res.status(404).json(
-				standardResponse(false, "User not found or not blacklisted", null),
-			);
+			return res
+				.status(404)
+				.json(
+					standardResponse(false, "User not found or not blacklisted", null),
+				);
 		}
 		await clientSessionModel.deleteMany({
 			clientId,
