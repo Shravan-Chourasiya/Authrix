@@ -52,7 +52,8 @@ export function getOtpHTML(otp: string, purpose: string) {
 			break;
 		case "verifyCurrentEmail":
 		case "ve-em-cu":
-			purposeDescription = "confirm your current email address before updating it.";
+			purposeDescription =
+				"confirm your current email address before updating it.";
 			actionText = "Confirm Email";
 			purposeAbb = "ve-em-cu";
 			break;
@@ -176,6 +177,27 @@ export const getContactUsHTML = (
 	email: string,
 	message: string,
 ) => {
+	// BE-M2: Import escapeHtml from utils to prevent HTML injection
+	// Inline here to avoid circular deps (this file is imported by many others)
+	const escapeHtml = (text: string): string => {
+		const map: Record<string, string> = {
+			"&": "&amp;",
+			"<": "&lt;",
+			">": "&gt;",
+			'"': "&quot;",
+			"'": "&#39;",
+		};
+		return text.replace(/[&<>"']/g, (char) => map[char] || char);
+	};
+
+	const escapedName = escapeHtml(name);
+	const escapedEmail = escapeHtml(email);
+	const escapedMessage = escapeHtml(message);
+
+	// BE-M2: Use encodeURIComponent for mailto link parts to prevent injection
+	const _urlSafeName = encodeURIComponent(name);
+	const urlSafeEmail = encodeURIComponent(email);
+
 	return `
 <!DOCTYPE html>
 <html lang="en">
@@ -215,7 +237,7 @@ export const getContactUsHTML = (
                   </td>
                   <td style="padding-left:12px; vertical-align:middle;">
                     <p style="margin:0; font-size:11px; color:#9ca3af; text-transform:uppercase; letter-spacing:0.8px;">Name</p>
-                    <p style="margin:2px 0 0; font-size:15px; font-weight:600; color:#1a1a2e;">${name}</p>
+                    <p style="margin:2px 0 0; font-size:15px; font-weight:600; color:#1a1a2e;">${escapedName}</p>
                   </td>
                 </tr>
               </table>
@@ -228,7 +250,7 @@ export const getContactUsHTML = (
                   </td>
                   <td style="padding-left:12px; vertical-align:middle;">
                     <p style="margin:0; font-size:11px; color:#9ca3af; text-transform:uppercase; letter-spacing:0.8px;">Email</p>
-                    <a href="mailto:${email}" style="display:block; margin:2px 0 0; font-size:15px; font-weight:600; color:#0f3460; text-decoration:none;">${email}</a>
+                    <a href="mailto:${escapedEmail}" style="display:block; margin:2px 0 0; font-size:15px; font-weight:600; color:#0f3460; text-decoration:none;">${escapedEmail}</a>
                   </td>
                 </tr>
               </table>
@@ -248,7 +270,7 @@ export const getContactUsHTML = (
             <td style="padding: 24px 40px;">
               <p style="margin:0 0 12px; color:#6b7280; font-size:12px; text-transform:uppercase; letter-spacing:1.5px; font-weight:600;">Message</p>
               <div style="background:#f8faff; border-left:4px solid #0f3460; border-radius:0 8px 8px 0; padding:16px 20px;">
-                <p style="margin:0; color:#374151; font-size:15px; line-height:1.8; white-space:pre-wrap;">${message}</p>
+                <p style="margin:0; color:#374151; font-size:15px; line-height:1.8; white-space:pre-wrap;">${escapedMessage}</p>
               </div>
             </td>
           </tr>
@@ -256,9 +278,9 @@ export const getContactUsHTML = (
           <!-- Reply CTA -->
           <tr>
             <td style="padding: 0 40px 32px; text-align:center;">
-              <a href="mailto:${email}?subject=Re: Your message&body=Hi ${name},%0D%0A%0D%0A"
+              <a href="mailto:${urlSafeEmail}?subject=${encodeURIComponent("Re: Your message")}&body=${encodeURIComponent(`Hi ${name},\n\n`)}"
                 style="display:inline-block; background: linear-gradient(135deg, #0f3460, #1a1a8c); color:#ffffff; text-decoration:none; font-size:14px; font-weight:600; padding:12px 28px; border-radius:8px; letter-spacing:0.3px;">
-                Reply to ${name} &rarr;
+                Reply to ${escapedName} &rarr;
               </a>
             </td>
           </tr>
@@ -289,15 +311,15 @@ export const getContactUsHTML = (
 // reason: e.g. "suspicious activity detected", "password changed", "admin action"
 // ─────────────────────────────────────────────
 export function getSessionsRevokedEmail(params: {
-  name: string;
-  reason: string;
-  revokedAt: string;
-  ipAddress?: string;
-  device?: string;
-  loginUrl: string;
+	name: string;
+	reason: string;
+	revokedAt: string;
+	ipAddress?: string;
+	device?: string;
+	loginUrl: string;
 }): string {
-  const { name, reason, revokedAt, ipAddress, device, loginUrl } = params;
-  return `<!DOCTYPE html>
+	const { name, reason, revokedAt, ipAddress, device, loginUrl } = params;
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Sessions Signed Out</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -324,14 +346,22 @@ export function getSessionsRevokedEmail(params: {
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Time</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${revokedAt}</p>
           </td></tr>
-          ${ipAddress ? `<tr><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;">
+          ${
+						ipAddress
+							? `<tr><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;">
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">IP Address</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${ipAddress}</p>
-          </td></tr>` : ""}
-          ${device ? `<tr><td style="padding:7px 0;">
+          </td></tr>`
+							: ""
+					}
+          ${
+						device
+							? `<tr><td style="padding:7px 0;">
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Device</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${device}</p>
-          </td></tr>` : ""}
+          </td></tr>`
+							: ""
+					}
         </table>
       </td></tr>
 
@@ -355,19 +385,18 @@ export function getSessionsRevokedEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 4. PRIMARY EMAIL UPDATED
 // ─────────────────────────────────────────────
 export function getPrimaryEmailUpdatedEmail(params: {
-  name: string;
-  oldEmail: string;
-  newEmail: string;
-  updatedAt: string;
-  revertUrl: string;
+	name: string;
+	oldEmail: string;
+	newEmail: string;
+	updatedAt: string;
+	revertUrl: string;
 }): string {
-  const { name, oldEmail, newEmail, updatedAt, revertUrl } = params;
-  return `<!DOCTYPE html>
+	const { name, oldEmail, newEmail, updatedAt, revertUrl } = params;
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Primary Email Updated</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -421,21 +450,20 @@ export function getPrimaryEmailUpdatedEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 5. TWO-FACTOR AUTHENTICATION UPDATED
 // action: e.g. "enabled", "disabled", "changed to authenticator app"
 // ─────────────────────────────────────────────
 export function getTwoFactorUpdatedEmail(params: {
-  name: string;
-  action: string;
-  updatedAt: string;
-  device?: string;
-  supportUrl: string;
+	name: string;
+	action: string;
+	updatedAt: string;
+	device?: string;
+	supportUrl: string;
 }): string {
-  const { name, action, updatedAt, device, supportUrl } = params;
-  const isDisabled = action.toLowerCase().includes("disabled");
-  return `<!DOCTYPE html>
+	const { name, action, updatedAt, device, supportUrl } = params;
+	const isDisabled = action.toLowerCase().includes("disabled");
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Two-Factor Authentication ${action}</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -462,17 +490,23 @@ export function getTwoFactorUpdatedEmail(params: {
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Time</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${updatedAt}</p>
           </td></tr>
-          ${device ? `<tr><td style="padding:7px 0;">
+          ${
+						device
+							? `<tr><td style="padding:7px 0;">
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Device</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${device}</p>
-          </td></tr>` : ""}
+          </td></tr>`
+							: ""
+					}
         </table>
       </td></tr>
 
       <tr><td style="padding:20px 40px 0;">
-        ${isDisabled
-          ? `<div style="background:#fff8f0;border:1px solid #fde8c8;border-radius:8px;padding:12px 16px;"><p style="margin:0;color:#92400e;font-size:13px;line-height:1.5;">⚠️ Disabling 2FA reduces your account security. If this wasn't you, contact support immediately.</p></div>`
-          : `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 16px;"><p style="margin:0;color:#14532d;font-size:13px;line-height:1.5;">✅ Your account is now better protected with two-factor authentication.</p></div>`}
+        ${
+					isDisabled
+						? `<div style="background:#fff8f0;border:1px solid #fde8c8;border-radius:8px;padding:12px 16px;"><p style="margin:0;color:#92400e;font-size:13px;line-height:1.5;">⚠️ Disabling 2FA reduces your account security. If this wasn't you, contact support immediately.</p></div>`
+						: `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 16px;"><p style="margin:0;color:#14532d;font-size:13px;line-height:1.5;">✅ Your account is now better protected with two-factor authentication.</p></div>`
+				}
       </td></tr>
 
       <tr><td style="padding:24px 40px 32px;text-align:center;">
@@ -489,19 +523,19 @@ export function getTwoFactorUpdatedEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 6. RECOVERY EMAIL UPDATED
 // ─────────────────────────────────────────────
 export function getRecoveryEmailUpdatedEmail(params: {
-  name: string;
-  oldRecoveryEmail: string;
-  newRecoveryEmail: string;
-  updatedAt: string;
-  revertUrl: string;
+	name: string;
+	oldRecoveryEmail: string;
+	newRecoveryEmail: string;
+	updatedAt: string;
+	revertUrl: string;
 }): string {
-  const { name, oldRecoveryEmail, newRecoveryEmail, updatedAt, revertUrl } = params;
-  return `<!DOCTYPE html>
+	const { name, oldRecoveryEmail, newRecoveryEmail, updatedAt, revertUrl } =
+		params;
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Recovery Email Updated</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -555,18 +589,17 @@ export function getRecoveryEmailUpdatedEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 7. ACCOUNT DELETION SCHEDULED
 // ─────────────────────────────────────────────
 export function getAccountDeletionEmail(params: {
-  name: string;
-  deletedAt: string;
-  gracePeriodDays: number;
-  recoverUrl: string;
+	name: string;
+	deletedAt: string;
+	gracePeriodDays: number;
+	recoverUrl: string;
 }): string {
-  const { name, deletedAt, gracePeriodDays, recoverUrl } = params;
-  return `<!DOCTYPE html>
+	const { name, deletedAt, gracePeriodDays, recoverUrl } = params;
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Account Deletion Scheduled</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -620,17 +653,16 @@ export function getAccountDeletionEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 8. ACCOUNT RECOVERED
 // ─────────────────────────────────────────────
 export function getAccountRecoveredEmail(params: {
-  name: string;
-  recoveredAt: string;
-  dashboardUrl: string;
+	name: string;
+	recoveredAt: string;
+	dashboardUrl: string;
 }): string {
-  const { name, recoveredAt, dashboardUrl } = params;
-  return `<!DOCTYPE html>
+	const { name, recoveredAt, dashboardUrl } = params;
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Account Recovered</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -680,20 +712,19 @@ export function getAccountRecoveredEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 9. GENERIC ACCOUNT UPDATE SUCCESS
 // Reuse for password, username, profile, notifications, etc.
 // ─────────────────────────────────────────────
 export function getAccountUpdateSuccessEmail(params: {
-  name: string;
-  updateType: string;   // e.g. "Password", "Username", "Profile photo"
-  details?: string;
-  updatedAt: string;
-  dashboardUrl: string;
+	name: string;
+	updateType: string; // e.g. "Password", "Username", "Profile photo"
+	details?: string;
+	updatedAt: string;
+	dashboardUrl: string;
 }): string {
-  const { name, updateType, details, updatedAt, dashboardUrl } = params;
-  return `<!DOCTYPE html>
+	const { name, updateType, details, updatedAt, dashboardUrl } = params;
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${updateType} Updated</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -716,10 +747,14 @@ export function getAccountUpdateSuccessEmail(params: {
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">What changed</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${updateType}</p>
           </td></tr>
-          ${details ? `<tr><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;">
+          ${
+						details
+							? `<tr><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;">
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Details</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${details}</p>
-          </td></tr>` : ""}
+          </td></tr>`
+							: ""
+					}
           <tr><td style="padding:7px 0;">
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Updated on</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${updatedAt}</p>
@@ -747,24 +782,27 @@ export function getAccountUpdateSuccessEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 10. SUBSCRIPTION ACTIVATED
 // plan: "free" | "basic" | "pro"
 // ─────────────────────────────────────────────
 export function getSubscriptionActivatedEmail(params: {
-  name: string;
-  plan: "free" | "basic" | "pro";
-  activatedAt: string;
-  expiresAt?: string;
-  amount?: string;
-  dashboardUrl: string;
+	name: string;
+	plan: "free" | "basic" | "pro";
+	activatedAt: string;
+	expiresAt?: string;
+	amount?: string;
+	dashboardUrl: string;
 }): string {
-  const { name, plan, activatedAt, expiresAt, amount, dashboardUrl } = params;
-  const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
-  const colors = { free: "linear-gradient(135deg,#374151,#6b7280)", basic: "linear-gradient(135deg,#1d4ed8,#3b82f6)", pro: "linear-gradient(135deg,#7c3aed,#a855f7)" };
-  const icons  = { free: "🆓", basic: "⚡", pro: "👑" };
-  return `<!DOCTYPE html>
+	const { name, plan, activatedAt, expiresAt, amount, dashboardUrl } = params;
+	const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
+	const colors = {
+		free: "linear-gradient(135deg,#374151,#6b7280)",
+		basic: "linear-gradient(135deg,#1d4ed8,#3b82f6)",
+		pro: "linear-gradient(135deg,#7c3aed,#a855f7)",
+	};
+	const icons = { free: "🆓", basic: "⚡", pro: "👑" };
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${planLabel} Plan Activated</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -787,10 +825,14 @@ export function getSubscriptionActivatedEmail(params: {
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Plan</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${planLabel}</p>
           </td></tr>
-          ${amount ? `<tr><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;">
+          ${
+						amount
+							? `<tr><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;">
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Amount paid</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${amount}</p>
-          </td></tr>` : ""}
+          </td></tr>`
+							: ""
+					}
           <tr><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;">
             <span style="font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Activated on</span>
             <p style="margin:3px 0 0;font-size:14px;font-weight:600;color:#1a1a2e;">${activatedAt}</p>
@@ -822,21 +864,20 @@ export function getSubscriptionActivatedEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 11. SUBSCRIPTION EXPIRY REMINDER
 // Send 3–5 days before expiry
 // ─────────────────────────────────────────────
 export function getSubscriptionExpiryReminderEmail(params: {
-  name: string;
-  plan: "basic" | "pro";
-  expiresAt: string;
-  daysLeft: number;
-  renewUrl: string;
+	name: string;
+	plan: "basic" | "pro";
+	expiresAt: string;
+	daysLeft: number;
+	renewUrl: string;
 }): string {
-  const { name, plan, expiresAt, daysLeft, renewUrl } = params;
-  const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
-  return `<!DOCTYPE html>
+	const { name, plan, expiresAt, daysLeft, renewUrl } = params;
+	const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Your ${planLabel} Plan Expires Soon</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
@@ -890,20 +931,19 @@ export function getSubscriptionExpiryReminderEmail(params: {
 </body></html>`;
 }
 
-
 // ─────────────────────────────────────────────
 // 12. SUBSCRIPTION EXPIRED + DOWNGRADE NOTICE
 // Send 2–3 days after expiry if not renewed
 // ─────────────────────────────────────────────
 export function getSubscriptionExpiredEmail(params: {
-  name: string;
-  plan: "basic" | "pro";
-  expiredAt: string;
-  renewUrl: string;
+	name: string;
+	plan: "basic" | "pro";
+	expiredAt: string;
+	renewUrl: string;
 }): string {
-  const { name, plan, expiredAt, renewUrl } = params;
-  const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
-  return `<!DOCTYPE html>
+	const { name, plan, expiredAt, renewUrl } = params;
+	const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
+	return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Subscription Expired</title></head>
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">

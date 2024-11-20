@@ -186,10 +186,11 @@ export const profileUpdateLimiter = rateLimit({
 		sendCommand,
 		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_PROFILE_UPDATE,
 	}),
-	keyGenerator: (req) => {
-		const devId = req.cookies.devid?.toLowerCase();
+	keyGenerator: (req: RequestWithUser) => {
+		// BE-M1: key by userID (from accessTokenHandler), not client-controlled devId
+		const userID = req.userID;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
-		return devId ? `devId:${devId}` : `ip:${ip}`;
+		return userID ? `user:${userID}` : `ip:${ip}`;
 	},
 	handler: rateLimitHandler,
 	skipFailedRequests: true, // Only count successful profile updates
@@ -265,6 +266,42 @@ export const apikeyUsageLimiter = rateLimit({
 		const apiKeyId = req.apiKeyId;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
 		return apiKeyId ? `keyid:${apiKeyId}` : `ip:${ip}`;
+	},
+	handler: rateLimitHandler,
+});
+
+// ============ CONTACT FORM RATE LIMITER (BE-M2) ============
+export const contactLimiter = rateLimit({
+	windowMs: 60 * 60 * 1000, // 1 hour
+	limit: 3, // 3 requests per hour per IP and per email
+	standardHeaders: "draft-7",
+	legacyHeaders: false,
+	store: new RedisStore({
+		sendCommand,
+		prefix: "rl:contact:",
+	}),
+	keyGenerator: (req) => {
+		// Composite key: IP + email (if present)
+		const rawEmail = (req.body as Record<string, unknown> | undefined)?.email;
+		const email = typeof rawEmail === "string" ? rawEmail.toLowerCase() : null;
+		const ip = ipKeyGenerator((req.ip as string) || "unknown");
+		return email ? `email:${hashEmail(email)}:ip:${ip}` : `ip:${ip}`;
+	},
+	handler: rateLimitHandler,
+});
+
+// ============ USERNAME CHECK RATE LIMITER (BE-L1) ============
+export const usernameCheckLimiter = rateLimit({
+	windowMs: 10 * 60 * 1000, // 10 minutes
+	limit: 30, // 30 requests per 10 minutes per IP
+	standardHeaders: "draft-7",
+	legacyHeaders: false,
+	store: new RedisStore({
+		sendCommand,
+		prefix: "rl:username:",
+	}),
+	keyGenerator: (req) => {
+		return `ip:${ipKeyGenerator((req.ip as string) || "unknown")}`;
 	},
 	handler: rateLimitHandler,
 });

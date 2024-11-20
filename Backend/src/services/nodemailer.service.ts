@@ -37,16 +37,22 @@ export async function sendVerificationEmail(
 }
 
 export async function sendContactUsEmail(
-	from: string,
-	to: string,
+	visitorEmail: string,
+	adminEmail: string,
 	name: string,
 	html: string,
 ) {
 	try {
-		const subject: string = `New Contact Us Message from user ${name}`;
+		// BE-M2: Use admin email as 'from', visitor email as 'replyTo'
+		// Never spoof the 'from' field (causes SPF/DKIM failures and email rejection)
+		// Strip CR/LF from subject to prevent header injection
+		const sanitizedName = name.replace(/[\r\n]/g, "");
+		const subject = `New Contact Us Message from ${sanitizedName}`;
+
 		const info = await transporter.sendMail({
-			from: from,
-			to: to,
+			from: config.GMAIL_USER_EMAIL, // Always use configured email as sender
+			to: adminEmail,
+			replyTo: visitorEmail, // Reply button will use visitor's email
 			subject: subject,
 			html: html,
 		});

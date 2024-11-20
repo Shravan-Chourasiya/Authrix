@@ -1,10 +1,16 @@
 import type { Request, Response, NextFunction } from "express";
 import { type ZodSchema, ZodError } from "zod";
 
+/**
+ * Zod validation middleware.
+ * BE-M3: Replaces req.body with parsed data to strip unknown keys and prevent mass assignment.
+ */
 export const ZodValidatorMiddleware = (schema: ZodSchema) => {
 	return (req: Request, res: Response, next: NextFunction) => {
 		try {
-			schema.parse(req.body);
+			// BE-M3: Assign parsed result back to req.body
+			// This strips unknown keys from non-strict schemas and enforces strict schemas
+			req.body = schema.parse(req.body);
 			next();
 		} catch (error) {
 			if (error instanceof ZodError) {
