@@ -11,13 +11,17 @@ import { sendVerificationEmail } from "../../../services/nodemailer.service.js";
 import { otpService } from "../../../services/redisotp.service.js";
 import { generateOTP, getOtpHTML } from "../../../utils/nodemailer.utils.js";
 import type { NextFunction, Request, Response } from "express";
-import { Model } from "mongoose";
+import { Model as _Model } from "mongoose";
 import {
 	UserDocument,
-	UserStaticMethods,
+	UserStaticMethods as _UserStaticMethods,
 } from "../../../types/mongoModels/user.type.js";
 import { SessionStaticMethods } from "../../../types/mongoModels/session.type.js";
 import { generateCsrfToken } from "../../../middlewares/csrf.middleware.js";
+import {
+	getCookieOptions,
+	getClearCookieOptions,
+} from "../../../utils/cookieOptions.utils.js";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { v4 as uuidv4 } from "uuid";
@@ -180,10 +184,7 @@ const IV_LENGTH = 12;
 
 function getTotpKey(): Buffer {
 	const key = Buffer.from(config.TOTP_ENC_KEY, "base64");
-	if (
-		key.length !== 32 ||
-		key.toString("base64") !== config.TOTP_ENC_KEY
-	) {
+	if (key.length !== 32 || key.toString("base64") !== config.TOTP_ENC_KEY) {
 		throw new Error("TOTP_ENC_KEY must be 32 bytes (base64-encoded)");
 	}
 	return key;
@@ -222,11 +223,7 @@ export function decryptSecret(encrypted: string): string {
 	const iv = Buffer.from(ivPart, "base64");
 	const tag = Buffer.from(tagPart, "base64");
 	const ciphertext = Buffer.from(ciphertextPart, "base64");
-	if (
-		iv.length !== IV_LENGTH ||
-		tag.length !== 16 ||
-		ciphertext.length === 0
-	) {
+	if (iv.length !== IV_LENGTH || tag.length !== 16 || ciphertext.length === 0) {
 		throw new Error("Stored TOTP secret has invalid encryption data");
 	}
 	const decipher = crypto.createDecipheriv(AES_ALGORITHM, key, iv);
@@ -351,18 +348,8 @@ export const issueTokensAndCreateSession = async (
 			// login, including the existing-session (returning device) branch.
 			await isUser.resetFailedLogin();
 
-			res.cookie("rfToken", refreshToken, {
-				httpOnly: true,
-				secure: true,
-				sameSite: "none",
-				maxAge: 604800000,
-			});
-			res.cookie("acToken", accessToken, {
-				httpOnly: true,
-				secure: true,
-				sameSite: "none",
-				maxAge: 600000,
-			});
+			res.cookie("rfToken", refreshToken, getCookieOptions("rfToken"));
+			res.cookie("acToken", accessToken, getCookieOptions("acToken"));
 			return sendCsrfResponse(req, res, csrfToken, 200, {
 				success: true,
 				message: "User Logged in successfully!",
@@ -446,26 +433,11 @@ export const issueTokensAndCreateSession = async (
 			);
 			await isUser.save();
 
-			res.clearCookie("devid");
-			res.clearCookie("tempToken");
-			res.cookie("rfToken", refreshToken, {
-				httpOnly: true,
-				secure: true,
-				sameSite: "none",
-				maxAge: 604800000,
-			});
-			res.cookie("acToken", accessToken, {
-				httpOnly: true,
-				secure: true,
-				sameSite: "none",
-				maxAge: 600000,
-			});
-			res.cookie("devid", newDeviceId, {
-				httpOnly: true,
-				secure: true,
-				sameSite: "none",
-				maxAge: 604800000 * 4,
-			});
+			res.clearCookie("devid", getClearCookieOptions("devid"));
+			res.clearCookie("tempToken", getClearCookieOptions("tempToken"));
+			res.cookie("rfToken", refreshToken, getCookieOptions("rfToken"));
+			res.cookie("acToken", accessToken, getCookieOptions("acToken"));
+			res.cookie("devid", newDeviceId, getCookieOptions("devid"));
 			return sendCsrfResponse(req, res, csrfToken, 200, {
 				...standardResponse(true, "User Logged in successfully!", null),
 				data: {

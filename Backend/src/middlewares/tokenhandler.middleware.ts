@@ -3,6 +3,7 @@ import jwt, { type JwtPayload } from "jsonwebtoken";
 import crypto from "crypto";
 import { config } from "../configs/app.config.js";
 import { tokenMiddlewareResponse } from "../utils/apiResponse.utils.js";
+import { getClearCookieOptions } from "../utils/cookieOptions.utils.js";
 import {
 	SessionDocument,
 	SessionStaticMethods,
@@ -111,8 +112,8 @@ export const refreshTokenHandlerFunction = async (
 			{ userId: decoded.id, deviceId: decoded.deviceId },
 			{ $set: { isRevoked: true, status: "revoked", revokedAt: new Date() } },
 		);
-		res.clearCookie("rfToken");
-		res.clearCookie("acToken");
+		res.clearCookie("rfToken", getClearCookieOptions("rfToken"));
+		res.clearCookie("acToken", getClearCookieOptions("acToken"));
 		return res
 			.status(401)
 			.json(
