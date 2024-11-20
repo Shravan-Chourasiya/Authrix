@@ -4,7 +4,7 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "tsx --test src/modules/clientauth/controllers/clientAdmin.phase7.test.ts src/modules/clientauth/controllers/clientSession.phase8.test.ts src/modules/clientauth/stores/tenantStore.phase11.test.ts src/modules/auth/controllers/subscription.phase9.test.ts src/modules/siteadmin/controllers/users.phase10.test.ts src/services/redisotp.phase12.test.ts src/middlewares/metricsCollector.phase12.test.ts src/modules/clientauth/stores/postgresSafety.phase13.test.ts",
+    "test": "tsx --test src/modules/clientauth/controllers/clientAdmin.phase7.test.ts src/modules/clientauth/controllers/clientSession.phase8.test.ts src/modules/clientauth/stores/tenantStore.phase11.test.ts src/modules/auth/controllers/subscription.phase9.test.ts src/modules/siteadmin/controllers/users.phase10.test.ts src/services/redisotp.phase12.test.ts src/middlewares/metricsCollector.phase12.test.ts src/modules/clientauth/stores/postgresSafety.phase13.test.ts src/middlewares/csrfDelivery.phase14.test.ts src/middlewares/hardening.phase14.test.ts src/middlewares/csrf.phase14.test.ts src/modules/auth/controllers/login.phase14.test.ts src/modules/siteadmin/controllers/apikeys.phase14.test.ts src/middlewares/tokens.phase14.test.ts src/modules/auth/controllers/registerVerify.phase14.test.ts src/routes/siteAdmin.routes.phase14.test.ts src/utils/cookieOptions.phase16.test.ts",
     "dev": "tsx watch server.ts",
     "start": "node dist/server.js",
     "clear": "tsx dbresetScript.ts",
