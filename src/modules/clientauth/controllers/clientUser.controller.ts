@@ -38,9 +38,31 @@ export async function registerController(
 		const { username, email, password }: z.infer<typeof RegisterSchema> = req.body;
 		const clientId = req.apiOwnerId!;
 
-		const alreadyExists = await userModel.emailExists(clientId, email);
-		if (alreadyExists) {
-			return res.status(409).json(standardResponse(false, "Email already registered"));
+		// CUSR-H2: check for verified account first, then unverified.
+		const existingVerified = await userModel.findByEmail(clientId, email);
+		if (existingVerified?.emailVerified) {
+			// Generic response — don't reveal whether the email is registered.
+			return res.status(200).json(standardResponse(true, "If this email can be used, we sent a verification code."));
+		}
+
+		if (existingVerified && !existingVerified.emailVerified) {
+			// Overwrite the stored password hash so a pre-hijack attacker's
+			// password can't be used after the real owner verifies the email.
+			const newHash = await clientUserUtils.hashPassword(password);
+			await userModel.findOneAndUpdate(
+				{ clientId, _id: existingVerified._id },
+				{ $set: { passwordHash: newHash } },
+			);
+			const result = await sendAndStoreOTP(
+				email,
+				CLIENT_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
+				existingVerified._id.toString(),
+				"resendOtp",
+			);
+			if (!result.success) {
+				return res.status(503).json(standardResponse(false, result.message!));
+			}
+			return res.status(200).json(standardResponse(true, "If this email can be used, we sent a verification code."));
 		}
 
 		const passwordHash = await clientUserUtils.hashPassword(password);

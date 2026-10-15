@@ -135,10 +135,9 @@ export const profileUpdateSchema = z.object({
 	newValue: profileSchema,
 });
 
-// Forgot password update schema
-export const forgotPasswordUpdateSchema = z.object({
-	userId: z.string().min(1, "User ID is required"),
-	userEmail: emailSchema,
+// Forgot password reset schema (Phase 2: uses resetToken, not userId)
+export const forgotPasswordResetSchema = z.object({
+	resetToken: z.string().min(1, "Reset token is required"),
 	newPassword: passwordSchema,
 });
 

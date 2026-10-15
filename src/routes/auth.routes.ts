@@ -17,7 +17,7 @@ import {
 	totpSchema,
 	phoneNumberSchema,
 	phoneVerificationSchema,
-	forgotPasswordUpdateSchema,
+	forgotPasswordResetSchema,
 } from "../libs/zod/auth.zodschema.js";
 import {
 	authRateLimiter,
@@ -120,17 +120,13 @@ export function createAuthRouter({
 	router.post(
 		"/password/forgot/reset",
 		authRateLimiter,
-		ZodValidatorMiddleware(forgotPasswordUpdateSchema),
+		ZodValidatorMiddleware(forgotPasswordResetSchema),
 		(req, res, next) =>
 			authControllers.forgotPasswordResetController(req, res, next, userModel, sessionModel),
 	);
 
-	router.post(
-		"/password/forgot/login",
-		authRateLimiter,
-		(req, res, next) =>
-			authControllers.forgotPasswordLoginController(req, res, next, userModel, sessionModel),
-	);
+	// NOTE: /password/forgot/login has been removed (AUTH-C1).
+	// After resetting the password, users log in via the normal /login endpoint.
 
 	// ── Account ────────────────────────────────────────────────────────────────
 

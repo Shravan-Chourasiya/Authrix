@@ -30,8 +30,10 @@ import type {
 	emailSchema,
 	twoFAVerifySchema,
 	totpSchema,
+	forgotPasswordResetSchema,
 } from "../../../libs/zod/auth.zodschema.js";
 import { otpService } from "../../../services/redisotp.service.js";
+import { redisClient } from "../../../configs/redis.init.js";
 import { sendVerificationSMS } from "../../../services/twilio.service.js";
 import { RequestWithFileUrl } from "../../../middlewares/fileupload.middleware.js";
 
@@ -73,6 +75,10 @@ export async function registerController(
 		);
 
 		if (existingUnverifiedUser) {
+			// AUTH-C2: overwrite the stored password hash so the attacker's
+			// password can't be used after the real owner verifies the email.
+			const newHash = await bcrypt.hash(password, 12);
+			await existingUnverifiedUser.updateOne({ passwordHash: newHash });
 			const result = await sendAndStoreOTP(
 				existingUnverifiedUser.email,
 				AUTH_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
@@ -82,10 +88,8 @@ export async function registerController(
 			if (!result.success) {
 				return res.status(503).json({ message: result.message });
 			}
-			return res.status(409).json({
-				message:
-					"Email Already Registered but not verified! Verification OTP sent to your email . Verify Email and complete registration!",
-				isRegisteredButNotVerified: true,
+			return res.status(200).json({
+				message: "If this email can be used, we sent a verification code. Please check your email.",
 			});
 		}
 
@@ -788,10 +792,16 @@ export async function verificationController(
 			if (!otpResult.success) {
 				return res.status(400).json({ message: otpResult.message });
 			}
+			if (!otpResult.userId) {
+				return res.status(400).json({ message: "Invalid OTP verification attempt." });
+			}
+			// AUTH-C1: issue a single-use reset token; never return userId to the client.
+			const rawToken = crypto.randomBytes(32).toString("base64url");
+			const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+			await redisClient.setex(`reset:${tokenHash}`, 600, otpResult.userId);
 			return res.status(200).json({
-				message:
-					"OTP Verified Successfully! Complete Password Reset Procedure to reset your password!",
-				data: { userId: otpResult.userId, userEmail: email },
+				message: "OTP verified. Use the resetToken to set your new password.",
+				data: { resetToken: rawToken },
 			});
 		} else if (purposeValue === AUTH_OTP_PURPOSES.ACCOUNT_RECOVERY) {
 			const otpResult = await otpService.verifyOTP(
@@ -950,12 +960,15 @@ export async function forgotPasswordResetController(
 	sessionModel: SessionStaticMethods,
 ) {
 	try {
-		const { userId, userEmail, newPassword } = req.body;
-		if (!userId || !userEmail || !newPassword) {
-			return res.status(400).json({ message: "userId, userEmail and newPassword are required!" });
+		const { resetToken, newPassword }: z.infer<typeof forgotPasswordResetSchema> = req.body;
+		// AUTH-C1: atomically consume the single-use reset token.
+		const tokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
+		const userId = await redisClient.getdel(`reset:${tokenHash}`);
+		if (!userId) {
+			return res.status(400).json({ message: "Reset token is invalid or has expired." });
 		}
 		const user: UserDocument | null = await userModel
-			.findOne({ _id: userId, email: userEmail })
+			.findById(userId)
 			.select("+passwordHash");
 		if (!user) {
 			return res.status(404).json({ message: "User Not Found!" });
@@ -967,49 +980,9 @@ export async function forgotPasswordResetController(
 		}
 		user.passwordHash = newPasswordHash;
 		await sessionModel.revokeAllUserSessions(user._id.toString(), "Forgot Password Reset");
+		await otpService.invalidateOTP(user.email, AUTH_OTP_PURPOSES.FORGOT_PASSWORD_INIT, OTP_PREFIX);
 		await user.save();
 		return res.status(200).json({ message: "Password reset successfully! You can now login." });
-	} catch (error) {
-		next(error);
-	}
-}
-
-export async function forgotPasswordLoginController(
-	req: Request,
-	res: Response,
-	next: NextFunction,
-	userModel: Model<UserDocument, UserStaticMethods>,
-	sessionModel: SessionStaticMethods,
-) {
-	try {
-		const { userId, userEmail } = req.body;
-		if (!userId || !userEmail) {
-			return res.status(400).json({ message: "userId and userEmail are required!" });
-		}
-		const user: UserDocument | null = await userModel.findOne({ _id: userId, email: userEmail });
-		if (!user) {
-			return res.status(404).json({ message: "User Not Found!" });
-		}
-		if (user.isDeleted) {
-			return res.status(403).json({ message: "Account scheduled for deletion. Cannot login." });
-		}
-		if (user.is2FAEnabled) {
-			const devId = req.cookies.devid || uuidv4();
-			const tempToken = jwt.sign(
-				{ id: user._id, type: "temp" },
-				config.TEMP_TOKEN_JWT_SECRET,
-				{ expiresIn: "10m" },
-			);
-			res.cookie("devid", devId, { httpOnly: true, secure: true, sameSite: "none", maxAge: 600000 });
-			res.cookie("tempToken", tempToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 600000 });
-			return res.status(200).json({
-				success: true,
-				twoFARequired: true,
-				message: "Enter your 2FA code to complete login",
-			});
-		}
-		const devId = req.cookies.devid || uuidv4();
-		return issueTokensAndCreateSession(req, res, next, sessionModel, user, devId);
 	} catch (error) {
 		next(error);
 	}
