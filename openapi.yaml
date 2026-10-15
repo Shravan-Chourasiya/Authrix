@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: TaskAPI Backend
+  title: Authrix Backend
   version: 1.0.0
-  description: OpenAPI spec for importing TaskAPI endpoints into Postman.
+  description: OpenAPI spec for Authrix — an auth + RBAC backend for developers.
 servers:
   - url: http://localhost:3000
     description: Local development server

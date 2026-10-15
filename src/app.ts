@@ -29,7 +29,6 @@ import { initWatermarkModel } from "./modules/metrics/models/watermark.schema.js
 import { createRollupModels } from "./modules/metrics/models/rollupData.schema.js";
 import { initRollupWorkers, initRollupSchedulers } from "./libs/bullmq/workers/metricsWorker.js";
 import { createRollupProcessor } from "./libs/bullmq/controllers/metricsworkers.controller.js";
-import { runTestMetrics } from "../scripts/testMetrics.js";
 import { logger } from "./utils/logger.utils.js";
 import { createDashboardRouter } from "./routes/dashboard.routes.js";
 import { createClientAdminRouter } from "./routes/clientAdmin.routes.js";
@@ -38,6 +37,11 @@ import { createSiteAdminRouter } from "./routes/siteAdmin.routes.js";
 // =================== Server Initialization ===================
 
 const app = express();
+
+// Trust only the exact number of proxy hops in front of this server.
+// Set TRUST_PROXY_HOPS=1 when behind one reverse proxy (e.g. Nginx/Render).
+// Default 0 = no proxy (local dev). Never use `true` — clients can spoof X-Forwarded-For.
+app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS ?? 0));
 
 // =================== Database Initializations ===================
 

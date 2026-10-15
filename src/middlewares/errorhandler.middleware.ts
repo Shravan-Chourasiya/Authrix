@@ -70,14 +70,12 @@ export function classifyError(err: unknown): ClassErrReturnType {
 		};
 	}
 
-	// bcrypt / crypto
-	if (error instanceof TypeError || error instanceof RangeError) {
-		return { status: 400, message: "Invalid input", errSrc: "bcrypt" };
-	}
-
 	// Mongoose
 	if (error.name === "ValidationError") {
-		return { status: 400, message: "Validation failed", errSrc: "mongoose" };
+		return { status: 400, message: "Validation failed", errSrc: "mongoose:ValidationError" };
+	}
+	if (error.name === "CastError") {
+		return { status: 400, message: "Invalid ID format", errSrc: "mongoose:CastError" };
 	}
 	if (
 		error.name === "MongoError" ||

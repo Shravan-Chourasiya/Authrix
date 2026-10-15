@@ -1,6 +1,6 @@
-# TaskAPI Backend
+# Authrix Backend
 
-TaskAPI is a Node.js + Express + MongoDB API serving the TaskAPI platform. It handles user authentication, profiles, email/OTP verification, subscriptions (via Razorpay), and API key management for third-party developers.
+Authrix is a Node.js + Express + MongoDB auth + RBAC backend for developers. It handles user authentication, profiles, email/OTP verification, subscriptions (via Razorpay), and API key management for third-party developers.
 
 The full machine-readable contract lives in [`openapi.yaml`](./openapi.yaml) — import it into Postman or Swagger UI to explore every endpoint with request/response schemas.
 
@@ -31,6 +31,8 @@ npm run dev
 ```
 
 The server listens on `http://localhost:3000` by default.
+
+> **API keys:** Keys created before v2 (format `tk_<env>_<publicId>_<secret>`) must be recreated — old bcrypt-hashed keys are rejected.
 
 ### Scripts
 
