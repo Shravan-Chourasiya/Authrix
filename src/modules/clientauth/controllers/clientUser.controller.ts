@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import crypto from "node:crypto";
 import type * as z from "zod";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import { otpService } from "../../../services/redisotp.service.js";
@@ -9,6 +10,8 @@ import {
 	CLIENT_REDIS_PREFIXES,
 } from "../../../constants.js";
 import type { ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
+import type { ClientAuthenticatedRequest } from "../middlewares/clientAccessToken.middleware.js";
 import type {
 	RegisterSchema,
 	LoginSchema,
@@ -20,15 +23,23 @@ import type {
 	ForgotPasswordSchema,
 	UpdatePasswordSchema,
 	VerifyEmailOnRegisterSchema,
+	VerifyCurrentEmailSchema,
 	VerifyNewEmailSchema,
 	VerifyForgotPasswordSchema,
 	VerifyUpdatePasswordSchema,
 	VerifyAccountRecoverySchema,
 } from "../utils/zodSchemas.js";
 import {
-	OTP_PREFIX,
+	getClientOtpKeyPrefix,
 	sendAndStoreOTP,
 } from "../utils/clientUserController.utils.js";
+import {
+	CLIENT_ACCESS_TOKEN_TTL_SECONDS,
+	CLIENT_SESSION_TTL_MS,
+	createRefreshToken,
+	hashRefreshToken,
+	signClientAccessToken,
+} from "../utils/clientSessionTokens.utils.js";
 
 type RequestWithApiOwner = Request & { apiOwnerId?: string };
 type UserModel = ClientUserStaticMethods;
@@ -55,7 +66,7 @@ export async function registerController(
 				.json(
 					standardResponse(
 						true,
-						"If this email can be used, we sent a verification code.",
+						"If this email can be used, a verification code will be sent.",
 					),
 				);
 		}
@@ -69,20 +80,26 @@ export async function registerController(
 				{ $set: { passwordHash: newHash } },
 			);
 			const result = await sendAndStoreOTP(
+				clientId,
 				email,
 				CLIENT_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
 				existingVerified._id.toString(),
 				"resendOtp",
 			);
 			if (!result.success) {
-				return res.status(503).json(standardResponse(false, result.message!));
+				return res.status(200).json(
+					standardResponse(
+						true,
+						"If this email can be used, a verification code will be sent.",
+					),
+				);
 			}
 			return res
 				.status(200)
 				.json(
 					standardResponse(
 						true,
-						"If this email can be used, we sent a verification code.",
+						"If this email can be used, a verification code will be sent.",
 					),
 				);
 		}
@@ -105,6 +122,7 @@ export async function registerController(
 		});
 
 		const result = await sendAndStoreOTP(
+			clientId,
 			email,
 			CLIENT_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
 			doc._id.toString(),
@@ -113,7 +131,12 @@ export async function registerController(
 
 		if (!result.success) {
 			await userModel.deleteOne({ _id: doc._id });
-			return res.status(503).json(standardResponse(false, result.message!));
+			return res.status(200).json(
+				standardResponse(
+					true,
+					"If this email can be used, a verification code will be sent.",
+				),
+			);
 		}
 
 		return res
@@ -125,6 +148,21 @@ export async function registerController(
 				),
 			);
 	} catch (error) {
+		if (
+			typeof error === "object" &&
+			error !== null &&
+			"code" in error &&
+			error.code === 11000
+		) {
+			return res
+				.status(200)
+				.json(
+					standardResponse(
+						true,
+						"If this email can be used, a verification code will be sent.",
+					),
+				);
+		}
 		next(error);
 	}
 }
@@ -136,6 +174,7 @@ export async function loginController(
 	res: Response,
 	next: NextFunction,
 	userModel: UserModel,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { email, password }: z.infer<typeof LoginSchema> = req.body;
@@ -158,18 +197,13 @@ export async function loginController(
 		// security states that must block login regardless of credentials.
 		if (user?.accountLockedUntil && user.accountLockedUntil > new Date()) {
 			return res
-				.status(403)
-				.json(
-					standardResponse(
-						false,
-						"Account is temporarily locked. Try again later.",
-					),
-				);
+				.status(401)
+				.json(standardResponse(false, "Invalid email or password."));
 		}
 		if (user && user.status !== "active" && user.status !== "pending") {
 			return res
-				.status(403)
-				.json(standardResponse(false, "Account is not active."));
+				.status(401)
+				.json(standardResponse(false, "Invalid email or password."));
 		}
 
 		if (!user || !isPasswordValid) {
@@ -204,6 +238,7 @@ export async function loginController(
 			// AUTH-M7: correct password on unverified account — don't count as
 			// failure, resend OTP.
 			const result = await sendAndStoreOTP(
+				clientId,
 				email,
 				CLIENT_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
 				user._id.toString(),
@@ -232,50 +267,50 @@ export async function loginController(
 				);
 		}
 
+		if (user.status !== "active") {
+			return res.status(401).json(standardResponse(false, "Invalid email or password."));
+		}
+
 		// Successful login — reset failed-login counter atomically.
 		await userModel.findOneAndUpdate(
 			{ clientId, _id: user._id },
 			clientUserUtils.buildLoginSuccessPatch(req.ip ?? "unknown"),
 		);
 
+		const familyId = crypto.randomBytes(16).toString("hex");
+		const refreshToken = createRefreshToken(familyId);
+		const expiresAt = new Date(Date.now() + CLIENT_SESSION_TTL_MS);
+		const session = await clientSessionModel.create({
+			clientId,
+			userId: user._id,
+			familyId,
+			refreshHash: hashRefreshToken(refreshToken),
+			usedRefreshHashes: [],
+			userAgent: (req.get("user-agent") ?? "unknown").slice(0, 512),
+			ip: (req.ip ?? "unknown").slice(0, 64),
+			expiresAt,
+		});
+		const accessToken = signClientAccessToken({
+			userId: user._id.toString(),
+			clientId,
+			role: user.role,
+			sessionId: session._id.toString(),
+		});
+
 		return res.status(200).json(
 			standardResponse(true, "Login successful", {
-				Id: user._id,
-				email: user.email,
-				username: user.username,
-				role: user.role,
-				profile: user.profile,
+				user: {
+					id: user._id.toString(),
+					email: user.email,
+					...(user.username ? { username: user.username } : {}),
+					role: user.role,
+					profile: user.profile,
+				},
+				accessToken,
+				refreshToken,
+				expiresIn: CLIENT_ACCESS_TOKEN_TTL_SECONDS,
 			}),
 		);
-	} catch (error) {
-		next(error);
-	}
-}
-
-// ─── Logout ───────────────────────────────────────────────────────────────────
-
-export async function logoutController(
-	req: RequestWithApiOwner,
-	res: Response,
-	next: NextFunction,
-	userModel: UserModel,
-) {
-	try {
-		const { Id } = req.body as { Id: string };
-		const clientId = req.apiOwnerId!;
-
-		if (!Id) {
-			return res.status(400).json(standardResponse(false, "Id is required"));
-		}
-
-		await userModel.findOneAndUpdate(
-			{ clientId, _id: Id },
-			{ $set: { lastActiveAt: new Date() } },
-		);
-
-		return res
-			.status(200)
-			.json(standardResponse(true, "Logged out successfully."));
 	} catch (error) {
 		next(error);
 	}
@@ -284,17 +319,19 @@ export async function logoutController(
 // ─── Unified OTP Verification ─────────────────────────────────────────────────
 // Purpose values (from CLIENT_OTP_PURPOSES in constants.ts):
 //   ve-em-or  → verify email on registration      body: { email, otp }
-//   ve-em-up  → verify new email after update     body: { newEmail, otp }
+//   ve-em-cu  → verify current email before change body: { otp }
+//   ve-em-up  → verify new email after update      body: { newEmail, otp }
 //   fr-pa     → forgot-password OTP + reset       body: { email, otp, newPassword }
-//   up-pa     → authenticated password update     body: { Id, otp, newPassword }
+//   up-pa     → authenticated password update     body: { otp, newPassword }
 //   ac-re     → account recovery OTP              body: { email, otp }
-// User lookup + state checks run BEFORE Redis OTP verify in every case.
+// Authenticated-purpose user identity comes from the access token.
 
 export async function verifyOTPController(
-	req: RequestWithApiOwner,
+	req: ClientAuthenticatedRequest,
 	res: Response,
 	next: NextFunction,
 	userModel: UserModel,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const clientId = req.apiOwnerId!;
@@ -315,25 +352,25 @@ export async function verifyOTPController(
 				const user = await userModel.findByEmail(clientId, email);
 				if (!user) {
 					return res
-						.status(404)
-						.json(standardResponse(false, "User not found"));
+						.status(400)
+						.json(standardResponse(false, "Invalid or expired verification code"));
 				}
 				if (user.emailVerified) {
 					return res
 						.status(400)
-						.json(standardResponse(false, "Email is already verified"));
+						.json(standardResponse(false, "Invalid or expired verification code"));
 				}
 
 				const otpResult = await otpService.verifyOTP(
 					email,
 					otp,
 					CLIENT_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
-					OTP_PREFIX,
+					getClientOtpKeyPrefix(clientId),
 				);
-				if (!otpResult.success) {
+				if (!otpResult.success || otpResult.userId !== user._id.toString()) {
 					return res
 						.status(400)
-						.json(standardResponse(false, otpResult.message));
+						.json(standardResponse(false, "Invalid or expired verification code"));
 				}
 
 				await userModel.findOneAndUpdate(
@@ -351,29 +388,88 @@ export async function verifyOTPController(
 					);
 			}
 
+			// ── Verify current email before starting an email change ─────────────
+			case CLIENT_OTP_PURPOSES.VERIFY_CURRENT_EMAIL: {
+				const authenticatedUserId = req.clientUserId;
+				if (!authenticatedUserId) {
+					return res.status(401).json(standardResponse(false, "Unauthorized"));
+				}
+				const { otp }: z.infer<typeof VerifyCurrentEmailSchema> = req.body;
+				const user = await userModel
+					.findByDocId(clientId, authenticatedUserId)
+					.select("+passwordHash");
+				if (!user) {
+					return res.status(401).json(standardResponse(false, "Unauthorized"));
+				}
+
+				const otpResult = await otpService.verifyOTP(
+					user.email,
+					otp,
+					CLIENT_OTP_PURPOSES.VERIFY_CURRENT_EMAIL,
+					getClientOtpKeyPrefix(clientId),
+				);
+				if (
+					!otpResult.success ||
+					otpResult.userId !== user._id.toString() ||
+					!otpResult.newValue
+				) {
+					return res
+						.status(400)
+						.json(standardResponse(false, "Invalid or expired verification code"));
+				}
+
+				const taken = await userModel.emailExists(clientId, otpResult.newValue);
+				if (taken) {
+					return res.status(409).json(standardResponse(false, "Email already in use"));
+				}
+
+				const sendResult = await sendAndStoreOTP(
+					clientId,
+					otpResult.newValue,
+					CLIENT_OTP_PURPOSES.VERIFY_NEW_EMAIL,
+					user._id.toString(),
+					"verifyEmailUP",
+				);
+				if (!sendResult.success) {
+					return res.status(503).json(standardResponse(false, sendResult.message!));
+				}
+
+				return res.status(200).json(
+					standardResponse(
+						true,
+						"Verification code sent to the new email address.",
+					),
+				);
+			}
+
 			// ── Verify new email (step 2 of email update) ────────────────────────
 			case CLIENT_OTP_PURPOSES.VERIFY_NEW_EMAIL: {
 				const { newEmail, otp }: z.infer<typeof VerifyNewEmailSchema> =
 					req.body;
-
-				// OTP stored against new email + docId as userId in Redis
+				const authenticatedUserId = req.clientUserId;
+				if (!authenticatedUserId) {
+					return res.status(401).json(standardResponse(false, "Unauthorized"));
+				}
 				const otpResult = await otpService.verifyOTP(
 					newEmail,
 					otp,
 					CLIENT_OTP_PURPOSES.VERIFY_NEW_EMAIL,
-					OTP_PREFIX,
+					getClientOtpKeyPrefix(clientId),
 				);
-				if (!otpResult.success || !otpResult.userId) {
+				if (
+					!otpResult.success ||
+					otpResult.userId !== authenticatedUserId
+				) {
 					return res
 						.status(400)
-						.json(standardResponse(false, otpResult.message));
+						.json(standardResponse(false, "Invalid or expired verification code"));
 				}
 
-				const user = await userModel.findByDocId(clientId, otpResult.userId);
+				const user = await userModel.findByDocId(clientId, authenticatedUserId);
 				if (!user) {
 					return res
-						.status(404)
-						.json(standardResponse(false, "User not found"));
+						.status(400)
+						.json(standardResponse(false, "Invalid or expired reset request"));
 				}
 
 				const taken = await userModel.emailExists(clientId, newEmail);
@@ -406,33 +502,39 @@ export async function verifyOTPController(
 					.select("+passwordHash +lastPassword");
 				if (!user) {
 					return res
-						.status(404)
-						.json(standardResponse(false, "User not found"));
+						.status(400)
+						.json(standardResponse(false, "Invalid or expired reset request"));
 				}
 
 				const otpResult = await otpService.verifyOTP(
 					email,
 					otp,
 					CLIENT_OTP_PURPOSES.FORGOT_PASSWORD,
-					OTP_PREFIX,
+					getClientOtpKeyPrefix(clientId),
 				);
-				if (!otpResult.success) {
+				if (!otpResult.success || otpResult.userId !== user._id.toString()) {
 					return res
 						.status(400)
-						.json(standardResponse(false, otpResult.message));
+						.json(standardResponse(false, "Invalid or expired reset request"));
 				}
 
-				const isReused = await clientUserUtils.isPasswordReused(
+				const matchesCurrentPassword =
+					user.passwordHash !== undefined &&
+					(await clientUserUtils.comparePassword(
+						newPassword,
+						user.passwordHash,
+					));
+				const matchesPreviousPassword = await clientUserUtils.isPasswordReused(
 					newPassword,
 					user.lastPassword,
 				);
-				if (isReused) {
+				if (matchesCurrentPassword || matchesPreviousPassword) {
 					return res
 						.status(400)
 						.json(
 							standardResponse(
 								false,
-								"New password cannot be the same as your last password",
+								"New password must differ from the current and previous password",
 							),
 						);
 				}
@@ -442,6 +544,10 @@ export async function verifyOTPController(
 					{ clientId, _id: user._id },
 					clientUserUtils.buildPasswordChangePatch(newHash, user.passwordHash),
 				);
+				await clientSessionModel.deleteMany({
+					clientId,
+					userId: user._id,
+				});
 
 				return res
 					.status(200)
@@ -455,19 +561,21 @@ export async function verifyOTPController(
 
 			// ── Authenticated password update: verify OTP + set new password ─────
 			case CLIENT_OTP_PURPOSES.UPDATE_PASSWORD: {
-				const {
-					docId,
-					otp,
-					newPassword,
-				}: z.infer<typeof VerifyUpdatePasswordSchema> = req.body;
+				const { otp, newPassword }: z.infer<
+					typeof VerifyUpdatePasswordSchema
+				> = req.body;
+				const authenticatedUserId = req.clientUserId;
+				if (!authenticatedUserId) {
+					return res.status(401).json(standardResponse(false, "Unauthorized"));
+				}
 
 				const user = await userModel
-					.findByDocId(clientId, docId)
+					.findByDocId(clientId, authenticatedUserId)
 					.select("+passwordHash +lastPassword");
 				if (!user) {
 					return res
-						.status(404)
-						.json(standardResponse(false, "User not found"));
+						.status(401)
+						.json(standardResponse(false, "Unauthorized"));
 				}
 
 				// OTP stored against user's registered email + up-pa purpose
@@ -475,25 +583,31 @@ export async function verifyOTPController(
 					user.email,
 					otp,
 					CLIENT_OTP_PURPOSES.UPDATE_PASSWORD,
-					OTP_PREFIX,
+					getClientOtpKeyPrefix(clientId),
 				);
-				if (!otpResult.success) {
+				if (!otpResult.success || otpResult.userId !== user._id.toString()) {
 					return res
 						.status(400)
-						.json(standardResponse(false, otpResult.message));
+						.json(standardResponse(false, "Invalid or expired verification code"));
 				}
 
-				const isReused = await clientUserUtils.isPasswordReused(
+				const matchesCurrentPassword =
+					user.passwordHash !== undefined &&
+					(await clientUserUtils.comparePassword(
+						newPassword,
+						user.passwordHash,
+					));
+				const matchesPreviousPassword = await clientUserUtils.isPasswordReused(
 					newPassword,
 					user.lastPassword,
 				);
-				if (isReused) {
+				if (matchesCurrentPassword || matchesPreviousPassword) {
 					return res
 						.status(400)
 						.json(
 							standardResponse(
 								false,
-								"New password cannot be the same as your last password",
+								"New password must differ from the current and previous password",
 							),
 						);
 				}
@@ -503,6 +617,10 @@ export async function verifyOTPController(
 					{ clientId, _id: user._id },
 					clientUserUtils.buildPasswordChangePatch(newHash, user.passwordHash),
 				);
+				await clientSessionModel.deleteMany({
+					clientId,
+					userId: user._id,
+				});
 
 				return res
 					.status(200)
@@ -517,8 +635,8 @@ export async function verifyOTPController(
 				const user = await userModel.findByEmail(clientId, email);
 				if (!user) {
 					return res
-						.status(404)
-						.json(standardResponse(false, "User not found"));
+						.status(400)
+						.json(standardResponse(false, "Invalid or expired recovery code"));
 				}
 				if (!user.isDeleted) {
 					return res
@@ -532,12 +650,12 @@ export async function verifyOTPController(
 					email,
 					otp,
 					CLIENT_OTP_PURPOSES.ACCOUNT_RECOVERY,
-					OTP_PREFIX,
+					getClientOtpKeyPrefix(clientId),
 				);
-				if (!otpResult.success) {
+				if (!otpResult.success || otpResult.userId !== user._id.toString()) {
 					return res
 						.status(400)
-						.json(standardResponse(false, otpResult.message));
+						.json(standardResponse(false, "Invalid or expired recovery code"));
 				}
 
 				await userModel.findOneAndUpdate(
@@ -567,22 +685,21 @@ export async function verifyOTPController(
 // Step 3: /verify?purpose=ve-em-up with newEmail+otp commits the change.
 
 export async function initiateEmailUpdateController(
-	req: RequestWithApiOwner,
+	req: ClientAuthenticatedRequest,
 	res: Response,
 	next: NextFunction,
 	userModel: UserModel,
 ) {
 	try {
 		const { password, newEmail }: z.infer<typeof UpdateEmailSchema> = req.body;
-		const { docId } = req.body as { docId: string };
 		const clientId = req.apiOwnerId!;
-
-		if (!docId) {
-			return res.status(400).json(standardResponse(false, "docId is required"));
+		const userId = req.clientUserId;
+		if (!userId) {
+			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
 		const user = await userModel
-			.findByDocId(clientId, docId)
+			.findByDocId(clientId, userId)
 			.select("+passwordHash");
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
@@ -616,9 +733,10 @@ export async function initiateEmailUpdateController(
 		// OTP sent to CURRENT email; newEmail stored as newValue in Redis
 		// so that the ve-em-up verify case knows where to send the next OTP
 		const result = await sendAndStoreOTP(
+			clientId,
 			user.email,
 			CLIENT_OTP_PURPOSES.VERIFY_CURRENT_EMAIL,
-			docId,
+			user._id.toString(),
 			"verifyCurrentEmail",
 			newEmail,
 		);
@@ -667,13 +785,19 @@ export async function initiateForgotPasswordController(
 		}
 
 		const result = await sendAndStoreOTP(
+			clientId,
 			email,
 			CLIENT_OTP_PURPOSES.FORGOT_PASSWORD,
 			user._id.toString(),
 			"resetPassword",
 		);
 		if (!result.success) {
-			return res.status(503).json(standardResponse(false, result.message!));
+			return res.status(200).json(
+				standardResponse(
+					true,
+					"If this email is registered, an OTP has been sent.",
+				),
+			);
 		}
 
 		return res
@@ -694,22 +818,21 @@ export async function initiateForgotPasswordController(
 // Completed via /verify?purpose=up-pa (OTP + newPassword).
 
 export async function initiateUpdatePasswordController(
-	req: RequestWithApiOwner,
+	req: ClientAuthenticatedRequest,
 	res: Response,
 	next: NextFunction,
 	userModel: UserModel,
 ) {
 	try {
 		const { oldPassword }: z.infer<typeof UpdatePasswordSchema> = req.body;
-		const { docId } = req.body as { docId: string };
 		const clientId = req.apiOwnerId!;
-
-		if (!docId) {
-			return res.status(400).json(standardResponse(false, "docId is required"));
+		const userId = req.clientUserId;
+		if (!userId) {
+			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
 		const user = await userModel
-			.findByDocId(clientId, docId)
+			.findByDocId(clientId, userId)
 			.select("+passwordHash");
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
@@ -736,9 +859,10 @@ export async function initiateUpdatePasswordController(
 		}
 
 		const result = await sendAndStoreOTP(
+			clientId,
 			user.email,
 			CLIENT_OTP_PURPOSES.UPDATE_PASSWORD,
-			docId,
+			user._id.toString(),
 			"updatePassword",
 		);
 		if (!result.success) {
@@ -762,27 +886,26 @@ export async function initiateUpdatePasswordController(
 // Authenticated. Confirms user belongs to this client, no password needed.
 
 export async function updateUsernameController(
-	req: RequestWithApiOwner,
+	req: ClientAuthenticatedRequest,
 	res: Response,
 	next: NextFunction,
 	userModel: UserModel,
 ) {
 	try {
 		const { newUsername }: z.infer<typeof UpdateUsernameSchema> = req.body;
-		const { docId } = req.body as { docId: string };
 		const clientId = req.apiOwnerId!;
-
-		if (!docId) {
-			return res.status(400).json(standardResponse(false, "docId is required"));
+		const userId = req.clientUserId;
+		if (!userId) {
+			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
-		const user = await userModel.findByDocId(clientId, docId);
+		const user = await userModel.findByDocId(clientId, userId);
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
 		}
 
 		await userModel.findOneAndUpdate(
-			{ clientId, _id: docId },
+			{ clientId, _id: userId },
 			{ $set: { username: newUsername.toLowerCase() } },
 		);
 
@@ -797,7 +920,7 @@ export async function updateUsernameController(
 // ─── Resend OTP ───────────────────────────────────────────────────────────────
 
 export async function resendOTPController(
-	req: RequestWithApiOwner,
+	req: ClientAuthenticatedRequest,
 	res: Response,
 	next: NextFunction,
 	userModel: UserModel,
@@ -812,22 +935,87 @@ export async function resendOTPController(
 		}
 
 		const clientId = req.apiOwnerId!;
+		const validPurposes = new Set<string>(Object.values(CLIENT_OTP_PURPOSES));
+		if (!validPurposes.has(purpose)) {
+			return res.status(400).json(standardResponse(false, "Invalid OTP purpose"));
+		}
 
-		const user = await userModel.findByEmail(clientId, email);
+		const keyPrefix = getClientOtpKeyPrefix(clientId);
+		const genericPublicPurposes = new Set<string>([
+			CLIENT_OTP_PURPOSES.VERIFY_EMAIL_REGISTER,
+			CLIENT_OTP_PURPOSES.FORGOT_PASSWORD,
+			CLIENT_OTP_PURPOSES.ACCOUNT_RECOVERY,
+		]);
+		const isGenericPublicPurpose = genericPublicPurposes.has(purpose);
+		const genericResponse = () =>
+			res
+				.status(200)
+				.json(
+					standardResponse(
+						true,
+						"If this email can receive a code, one will be sent.",
+					),
+				);
+		const user = req.clientUserId
+			? await userModel.findByDocId(clientId, req.clientUserId)
+			: await userModel.findByEmail(clientId, email);
 		if (!user) {
+			if (isGenericPublicPurpose) return genericResponse();
 			return res.status(404).json(standardResponse(false, "User not found"));
+		}
+		if (
+			!req.clientUserId &&
+			((purpose === CLIENT_OTP_PURPOSES.VERIFY_EMAIL_REGISTER &&
+				user.emailVerified) ||
+				(purpose === CLIENT_OTP_PURPOSES.ACCOUNT_RECOVERY &&
+					!user.isDeleted))
+		) {
+			return genericResponse();
+		}
+		let otpEmail = email;
+		let newValue: string | undefined;
+		if (req.clientUserId) {
+			if (purpose === CLIENT_OTP_PURPOSES.VERIFY_NEW_EMAIL) {
+				const pendingOtp = await otpService.getOTPData(email, purpose, keyPrefix);
+				if (pendingOtp?.userId !== user._id.toString()) {
+					return res.status(400).json(standardResponse(false, "No pending email update"));
+				}
+			} else {
+				if (user.email.toLowerCase() !== email.toLowerCase()) {
+					return res.status(403).json(standardResponse(false, "Email does not match the authenticated user"));
+				}
+				otpEmail = user.email;
+				if (purpose === CLIENT_OTP_PURPOSES.VERIFY_CURRENT_EMAIL) {
+					const pendingOtp = await otpService.getOTPData(
+						user.email,
+						purpose,
+						keyPrefix,
+					);
+					if (
+						pendingOtp?.userId !== user._id.toString() ||
+						!pendingOtp.newValue
+					) {
+						return res.status(400).json(standardResponse(false, "No pending email update"));
+					}
+					newValue = pendingOtp.newValue;
+				}
+			}
 		}
 
 		const result = await sendAndStoreOTP(
-			email,
+			clientId,
+			otpEmail,
 			purpose,
 			user._id.toString(),
 			"resendOtp",
+			newValue,
 		);
 		if (!result.success) {
+			if (isGenericPublicPurpose) return genericResponse();
 			return res.status(503).json(standardResponse(false, result.message!));
 		}
 
+		if (isGenericPublicPurpose) return genericResponse();
 		return res
 			.status(200)
 			.json(
@@ -844,22 +1032,22 @@ export async function resendOTPController(
 // ─── Delete Account ───────────────────────────────────────────────────────────
 
 export async function deleteAccountController(
-	req: RequestWithApiOwner,
+	req: ClientAuthenticatedRequest,
 	res: Response,
 	next: NextFunction,
 	userModel: UserModel,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { password }: z.infer<typeof DeleteAccountSchema> = req.body;
-		const { docId } = req.body as { docId: string };
 		const clientId = req.apiOwnerId!;
-
-		if (!docId) {
-			return res.status(400).json(standardResponse(false, "docId is required"));
+		const userId = req.clientUserId;
+		if (!userId) {
+			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
 		const user = await userModel
-			.findByDocId(clientId, docId)
+			.findByDocId(clientId, userId)
 			.select("+passwordHash");
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
@@ -890,9 +1078,10 @@ export async function deleteAccountController(
 		}
 
 		await userModel.findOneAndUpdate(
-			{ clientId, _id: docId },
+			{ clientId, _id: userId },
 			clientUserUtils.buildSoftDeletePatch(),
 		);
+		await clientSessionModel.deleteMany({ clientId, userId: user._id });
 
 		return res
 			.status(200)
@@ -939,6 +1128,7 @@ export async function recoverAccountController(
 		}
 
 		const result = await sendAndStoreOTP(
+			clientId,
 			email,
 			CLIENT_OTP_PURPOSES.ACCOUNT_RECOVERY,
 			user._id.toString(),

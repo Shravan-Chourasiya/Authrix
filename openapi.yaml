@@ -17,6 +17,8 @@ tags:
     description: API key management routes
   - name: Client Admin
     description: Tenant-scoped end-user administration routes
+  - name: Client Auth
+    description: Tenant-scoped end-user authentication and session routes
 paths:
   /api/v1/auth/register:
     post:
@@ -349,6 +351,399 @@ paths:
       responses:
         '200':
           description: OTP resent
+
+  /api/v1/client/auth/register:
+    post:
+      tags: [Client Auth]
+      summary: Register an end user
+      description: Requires the tenant API key. The response is intentionally generic to prevent email enumeration.
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, email, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 30
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Generic registration/verification response
+  /api/v1/client/auth/login:
+    post:
+      tags: [Client Auth]
+      summary: Sign in an end user
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: User and tenant-scoped access/refresh tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [user, accessToken, refreshToken, expiresIn]
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/ClientAuthUser'
+                      accessToken:
+                        type: string
+                      refreshToken:
+                        type: string
+                      expiresIn:
+                        type: integer
+                        example: 900
+        '401':
+          description: Invalid email or password
+  /api/v1/client/auth/token/refresh:
+    post:
+      tags: [Client Auth]
+      summary: Rotate an end-user refresh token
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Rotated refresh and access tokens
+        '401':
+          description: Invalid, expired, or reused refresh token
+  /api/v1/client/auth/token/verify:
+    post:
+      tags: [Client Auth]
+      summary: Introspect an end-user access token
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accessToken]
+              properties:
+                accessToken:
+                  type: string
+      responses:
+        '200':
+          description: Token activity and tenant/user claims; inactive or cross-tenant tokens return active false
+  /api/v1/client/auth/logout:
+    post:
+      tags: [Client Auth]
+      summary: Revoke an end-user session
+      description: Requires the tenant API key and a bearer access token. Set everywhere true to revoke all of the authenticated user's sessions.
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              anyOf:
+                - required: [refreshToken]
+                - required: [everywhere]
+                  properties:
+                    everywhere:
+                      type: boolean
+                      enum: [true]
+              properties:
+                refreshToken:
+                  type: string
+                everywhere:
+                  type: boolean
+      responses:
+        '200':
+          description: Session revoked
+        '401':
+          description: Missing or inactive access token/session
+  /api/v1/client/auth/account/password:
+    post:
+      tags: [Client Auth]
+      summary: Start an authenticated password change
+      description: Requires the tenant API key and bearer access token. OTP verification completes the password change.
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [oldPassword]
+              properties:
+                oldPassword:
+                  type: string
+      responses:
+        '200':
+          description: Verification code sent to the authenticated user's email
+  /api/v1/client/auth/account/username:
+    patch:
+      tags: [Client Auth]
+      summary: Update the authenticated user's username
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newUsername]
+              properties:
+                newUsername:
+                  type: string
+                  minLength: 3
+                  maxLength: 30
+      responses:
+        '200':
+          description: Username updated
+  /api/v1/client/auth/account/email:
+    post:
+      tags: [Client Auth]
+      summary: Start a verified email change
+      description: Requires the tenant API key and bearer access token. The change requires OTP verification at both the current and new addresses.
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, newEmail]
+              properties:
+                password:
+                  type: string
+                newEmail:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Verification code sent to the current email
+  /api/v1/client/auth/account:
+    delete:
+      tags: [Client Auth]
+      summary: Schedule deletion of the authenticated user's account
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Account deletion scheduled and active sessions revoked
+  /api/v1/client/auth/password/forgot:
+    post:
+      tags: [Client Auth]
+      summary: Request a password-reset OTP
+      description: Requires the tenant API key. The response is generic to prevent email enumeration.
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Generic response whether or not the email is registered
+  /api/v1/client/auth/otp/resend:
+    post:
+      tags: [Client Auth]
+      summary: Resend an end-user OTP
+      description: Requires the tenant API key. Bearer access tokens are additionally required for purposes ve-em-cu, ve-em-up, and up-pa.
+      security:
+        - apiKeyHeader: []
+      parameters:
+        - in: query
+          name: purpose
+          required: true
+          schema:
+            type: string
+            enum: [ve-em-or, ve-em-cu, ve-em-up, fr-pa, up-pa, ac-re]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: OTP resend accepted
+        '400':
+          description: Invalid purpose or no pending authenticated OTP action
+  /api/v1/client/auth/account/recover:
+    post:
+      tags: [Client Auth]
+      summary: Request recovery of a scheduled-for-deletion account
+      description: Requires the tenant API key. The response is generic to prevent email enumeration.
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Generic recovery response
+  /api/v1/client/auth/otp/verify:
+    post:
+      tags: [Client Auth]
+      summary: Verify an end-user OTP
+      description: Requires the tenant API key. Bearer access tokens are additionally required for purposes ve-em-cu, ve-em-up, and up-pa; registration verification, forgot-password, and recovery remain unauthenticated.
+      security:
+        - apiKeyHeader: []
+      parameters:
+        - in: query
+          name: purpose
+          required: true
+          schema:
+            type: string
+            enum: [ve-em-or, ve-em-cu, ve-em-up, fr-pa, up-pa, ac-re]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - type: object
+                  additionalProperties: false
+                  required: [email, otp]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                - type: object
+                  additionalProperties: false
+                  required: [otp]
+                  properties:
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                - type: object
+                  additionalProperties: false
+                  required: [newEmail, otp]
+                  properties:
+                    newEmail:
+                      type: string
+                      format: email
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                - type: object
+                  additionalProperties: false
+                  required: [email, otp, newPassword]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                    newPassword:
+                      type: string
+                - type: object
+                  additionalProperties: false
+                  required: [otp, newPassword]
+                  properties:
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                    newPassword:
+                      type: string
+      responses:
+        '200':
+          description: OTP verified and purpose-specific action completed
+        '400':
+          description: Invalid or expired OTP
+        '401':
+          description: Bearer token required for authenticated OTP purposes
 
   /api/v1/client/admin/users:
     get:
@@ -895,6 +1290,10 @@ components:
       type: apiKey
       in: cookie
       name: rfToken
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
     tempTokenCookie:
       type: apiKey
       in: cookie
@@ -904,6 +1303,22 @@ components:
       in: cookie
       name: devid
   schemas:
+    ClientAuthUser:
+      type: object
+      required: [id, email, role, profile]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+        role:
+          type: string
+          enum: [admin, moderator, user]
+        profile:
+          type: object
     ClientUserProfile:
       type: object
       additionalProperties: false

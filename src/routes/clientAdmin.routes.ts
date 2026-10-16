@@ -19,15 +19,18 @@ import {
 	adminUserStatusSchema,
 } from "../libs/zod/clientAdmin.zodschema.js";
 import { requireApiOwnerSession } from "../middlewares/requireApiOwnerSession.middleware.js";
+import type { ClientSessionStaticMethods } from "../modules/clientauth/types/clientSession.type.js";
 
 export function createClientAdminRouter({
 	clientUserModel,
 	apiKeyModel,
 	sessionModel,
+	clientSessionModel,
 }: {
 	clientUserModel: ClientUserStaticMethods;
 	apiKeyModel: ApiKeyStaticMethods;
 	sessionModel: SessionStaticMethods;
+	clientSessionModel: ClientSessionStaticMethods;
 }): express.Router {
 	const router = express.Router();
 
@@ -85,19 +88,37 @@ export function createClientAdminRouter({
 		"/users/:userId/password",
 		ZodValidatorMiddleware(adminSetUserPasswordSchema),
 		(req, res, next) =>
-			clientAdminControllers.setUserPassword(req, res, next, clientUserModel),
+			clientAdminControllers.setUserPassword(
+				req,
+				res,
+				next,
+				clientUserModel,
+				clientSessionModel,
+			),
 	);
 
 	router.patch(
 		"/users/:userId",
 		ZodValidatorMiddleware(adminModifyUserSchema),
 		(req, res, next) =>
-			clientAdminControllers.modifyUser(req, res, next, clientUserModel),
+			clientAdminControllers.modifyUser(
+				req,
+				res,
+				next,
+				clientUserModel,
+				clientSessionModel,
+			),
 	);
 
 	// DELETE on resource directly — no /delete suffix
 	router.delete("/users/:userId", (req, res, next) =>
-		clientAdminControllers.deleteUser(req, res, next, clientUserModel),
+		clientAdminControllers.deleteUser(
+			req,
+			res,
+			next,
+			clientUserModel,
+			clientSessionModel,
+		),
 	);
 
 	// unified status endpoint — action passed in body: { action: "blacklist" | "unblacklist" }
@@ -112,6 +133,7 @@ export function createClientAdminRouter({
 					res,
 					next,
 					clientUserModel,
+					clientSessionModel,
 				);
 			}
 			return clientAdminControllers.blackListOrBlockUser(
@@ -119,6 +141,7 @@ export function createClientAdminRouter({
 				res,
 				next,
 				clientUserModel,
+				clientSessionModel,
 			);
 		},
 	);

@@ -70,6 +70,10 @@ All routes are prefixed by `/api/v1`. The API is grouped into four tag areas doc
 
 `x-api-key` requests authenticate against a bcrypt-hashed key. The controller generates a plaintext key (prefixed `tk_`), the schema hashes it before persistence, and the middleware narrows lookup by the 8-char prefix then `bcrypt.compare`s for verification. Keys carry `scopes` (READ / WRITE / DELETE / ADMIN) and an optional allowed-IP whitelist.
 
+### Client end-user sessions
+
+Client end-user login returns a 15-minute bearer access token and a rotating opaque refresh token. Send the tenant API key on every `/api/v1/client/auth` request; send `Authorization: Bearer <accessToken>` for account changes and logout. The client access-token signing key is separate from dashboard JWT secrets and must be configured as `CLIENT_JWT_SECRET`. Refresh tokens are returned in JSON and are not set as cookies.
+
 For the full endpoint list — paths, parameters, request/response bodies — see [`openapi.yaml`](./openapi.yaml).
 
 ## Project structure

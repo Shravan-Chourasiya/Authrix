@@ -3,9 +3,12 @@ import { config } from "../../../configs/app.config.js";
 import { sendVerificationEmail } from "../../../services/nodemailer.service.js";
 import { otpService } from "../../../services/redisotp.service.js";
 import { generateOTP, getOtpHTML } from "../../../utils/nodemailer.utils.js";
+import { logger } from "../../../utils/logger.utils.js";
 import { emailPurposeMapper } from "../../auth/utils/authcontroller.utils.js";
 
-export const OTP_PREFIX = CLIENT_REDIS_PREFIXES.OTP_STORAGE;
+export function getClientOtpKeyPrefix(clientId: string): string {
+	return `${CLIENT_REDIS_PREFIXES.OTP_STORAGE}${encodeURIComponent(clientId)}:`;
+}
 
 // ─── Send OTP email + store in Redis ─────────────────────────────────────────
 // htmlTemplate: key passed to getOtpHTML (e.g. "verifyEmailOR", "resetPassword")
@@ -14,6 +17,7 @@ export const OTP_PREFIX = CLIENT_REDIS_PREFIXES.OTP_STORAGE;
 // newValue:     optional, e.g. new email for ve-em-up flow
 
 export async function sendAndStoreOTP(
+	clientId: string,
 	email: string,
 	purpose: string,
 	docId: string,
@@ -31,6 +35,10 @@ export async function sendAndStoreOTP(
 		html,
 	);
 	if (!mailSent) {
+		logger.warn("[client-auth] OTP email delivery failed", {
+			clientId,
+			purpose,
+		});
 		return { success: false, message: "Failed to send email. Please try again later." };
 	}
 
@@ -41,7 +49,7 @@ export async function sendAndStoreOTP(
 		docId,
 		newValue,
 		CLIENT_OTP_TTL_SECONDS,
-		OTP_PREFIX,
+		getClientOtpKeyPrefix(clientId),
 	);
 	return stored;
 }

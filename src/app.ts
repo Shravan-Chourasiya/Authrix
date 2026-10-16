@@ -16,6 +16,7 @@ import { initSessionModel } from "./modules/auth/models/session.schema.js";
 import { initApiKeyModel } from "./modules/auth/models/apikey.schema.js";
 import { initSubscriptionModel } from "./modules/auth/models/subscription.schema.js";
 import { initClientUserModel } from "./modules/clientauth/schemas/userMongo.schema.js";
+import { initClientSessionModel } from "./modules/clientauth/schemas/clientSession.schema.js";
 import { initRawEventModel } from "./modules/metrics/models/rawEvent.schema.js";
 import { createMetricsMiddleware } from "./middlewares/metricsCollector.middleware.js";
 import { createAdminMetricsMiddleware } from "./middlewares/adminMetricsCollector.middleware.js";
@@ -61,6 +62,7 @@ const sessionModel = initSessionModel(TaskapiDb);
 const apiKeyModel = initApiKeyModel(TaskapiDb);
 const subscriptionModel = initSubscriptionModel(TaskapiDb);
 const clientUserModel = initClientUserModel(TaskapiClientsDb);
+const clientSessionModel = initClientSessionModel(TaskapiClientsDb);
 const rawEventsClientModel = await initRawEventModel(TaskapiClientsDb);
 const rawEventModel = await initRawEventModel(TaskapiDb);
 const watermarkModel = initWatermarkModel(TaskapiClientsDb);
@@ -118,12 +120,14 @@ const apiKeyRouter: express.Router = createApiKeyRouter({
 const clientUserRouter: express.Router = createClientUserRouter({
 	userModel: clientUserModel,
 	apiKeyModel,
+	clientSessionModel,
 });
 
 const clientAdminRouter: express.Router = createClientAdminRouter({
 	clientUserModel,
 	apiKeyModel,
 	sessionModel,
+	clientSessionModel,
 });
 
 const siteAdminRouter: express.Router = createSiteAdminRouter({

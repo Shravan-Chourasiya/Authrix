@@ -10,6 +10,7 @@ import {
 	adminUserListQuerySchema,
 } from "../../../libs/zod/clientAdmin.zodschema.js";
 import type { ClientUser, ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
 import { resolveClientId } from "../utils/clientAdminController.utils.js";
 import { clientUserUtils } from "../utils/clientUserUtils.js";
 import { AUTH_CONSTANTS } from "../../../constants.js";
@@ -126,6 +127,7 @@ export async function modifyUser(
 	res: Response,
 	next: NextFunction,
 	clientUserModel: ClientUserStaticMethods,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { userId } = req.params;
@@ -168,6 +170,12 @@ export async function modifyUser(
 			return res
 				.status(404)
 				.json(standardResponse(false, "User not found", null));
+		}
+		if (updates.status !== undefined || updates.role !== undefined) {
+			await clientSessionModel.deleteMany({
+				clientId,
+				userId: updatedUser._id,
+			});
 		}
 
 		return res
@@ -254,6 +262,7 @@ export async function setUserPassword(
 	res: Response,
 	next: NextFunction,
 	clientUserModel: ClientUserStaticMethods,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { userId } = req.params;
@@ -329,6 +338,10 @@ export async function setUserPassword(
 				),
 			);
 		}
+		await clientSessionModel.deleteMany({
+			clientId,
+			userId: user._id,
+		});
 
 		return res.status(200).json(
 			standardResponse(true, "User password updated successfully", updatedUser),
@@ -343,6 +356,7 @@ export async function deleteUser(
 	res: Response,
 	next: NextFunction,
 	clientUserModel: ClientUserStaticMethods,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { userId } = req.params;
@@ -369,6 +383,10 @@ export async function deleteUser(
 				.status(404)
 				.json(standardResponse(false, "User not found", null));
 		}
+		await clientSessionModel.deleteMany({
+			clientId,
+			userId: deletedUser._id,
+		});
 
 		return res.status(200).json(
 			standardResponse(
@@ -387,6 +405,7 @@ export async function blackListOrBlockUser(
 	res: Response,
 	next: NextFunction,
 	clientUserModel: ClientUserStaticMethods,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { userId } = req.params;
@@ -419,6 +438,10 @@ export async function blackListOrBlockUser(
 				.status(404)
 				.json(standardResponse(false, "User not found", null));
 		}
+		await clientSessionModel.deleteMany({
+			clientId,
+			userId: blackListedUser._id,
+		});
 
 		return res
 			.status(200)
@@ -439,6 +462,7 @@ export async function unBlackListUser(
 	res: Response,
 	next: NextFunction,
 	clientUserModel: ClientUserStaticMethods,
+	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { userId } = req.params;
@@ -468,6 +492,10 @@ export async function unBlackListUser(
 				standardResponse(false, "User not found or not blacklisted", null),
 			);
 		}
+		await clientSessionModel.deleteMany({
+			clientId,
+			userId: unBlacklistedUser._id,
+		});
 
 		return res
 			.status(200)

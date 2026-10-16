@@ -9,6 +9,7 @@ import {
 import { ZodValidatorMiddleware } from "../../../middlewares/zodvalidation.middleware.js";
 import { requireApiOwnerSession } from "../../../middlewares/requireApiOwnerSession.middleware.js";
 import type { ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
 import {
 	getAllUsersList,
 	modifyUser,
@@ -129,12 +130,52 @@ test("tenant user updates always use the API-key owner as clientId", async () =>
 		responseState.response,
 		() => {},
 		clientUserModel,
+		{ deleteMany: async () => ({}) } as unknown as ClientSessionStaticMethods,
 	);
 
 	assert.equal(capturedFilter?.clientId, "tenant-a");
 	assert.equal(capturedFilter?._id, "64f000000000000000000001");
 	assert.deepEqual(capturedUpdate, { $set: { role: "moderator" } });
 	assert.equal(responseState.statusCode, 404);
+});
+
+test("admin status changes revoke the tenant user's client sessions", async () => {
+	let revokedFilter: Record<string, unknown> | undefined;
+	const updatedUser = {
+		_id: { toString: () => "64f000000000000000000001" },
+	};
+	const clientUserModel = {
+		findOneAndUpdate() {
+			return {
+				select: async () => updatedUser,
+			};
+		},
+	} as unknown as ClientUserStaticMethods;
+	const clientSessionModel = {
+		deleteMany: async (filter: Record<string, unknown>) => {
+			revokedFilter = filter;
+			return { deletedCount: 1 };
+		},
+	} as unknown as ClientSessionStaticMethods;
+	const responseState = createResponse();
+
+	await modifyUser(
+		{
+			apiOwnerId: "tenant-a",
+			params: { userId: "64f000000000000000000001" },
+			body: { userNewData: { status: "suspended" } },
+		} as unknown as Request,
+		responseState.response,
+		() => {},
+		clientUserModel,
+		clientSessionModel,
+	);
+
+	assert.equal(revokedFilter?.clientId, "tenant-a");
+	assert.equal(
+		(revokedFilter?.userId as { toString(): string }).toString(),
+		"64f000000000000000000001",
+	);
 });
 
 test("cursor pages are stable and tenant-scoped", async () => {
