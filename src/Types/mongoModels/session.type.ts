@@ -11,6 +11,9 @@ export type SessionType = {
 	ipCity?: string;
 	activeSessions: number;
 	sessionDevices: string[];
+	/** SHA-256 hex of the current refresh token's jti. Replaces bcrypt hash. */
+	refreshJtiHash: string;
+	/** @deprecated legacy bcrypt hash — kept so old docs don't break reads */
 	refreshTokenHash: string;
 	tokenFamily: string;
 	status: "active" | "revoked" | "expired";

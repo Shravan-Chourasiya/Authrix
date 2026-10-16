@@ -1,73 +1,49 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
+import crypto from "crypto";
 import { config } from "../configs/app.config.js";
-import bcrypt from "bcryptjs";
 import { tokenMiddlewareResponse } from "../utils/apiResponse.utils.js";
-import {
-	UserDocument,
-	UserStaticMethods,
-} from "../types/mongoModels/user.type.js";
-import {
-	SessionDocument,
-	SessionStaticMethods,
-} from "../types/mongoModels/session.type.js";
+import { SessionDocument, SessionStaticMethods } from "../types/mongoModels/session.type.js";
 import { logger } from "../utils/logger.utils.js";
 
-type RequestWithUser = Request & {
-	userID?: string;
-	sessionId?: string;
-};
+const ISS = "authrix";
+const AUD = "authrix-client";
+const RF_ALGOS: jwt.Algorithm[] = ["HS256"];
+const AC_ALGOS: jwt.Algorithm[] = ["HS256"];
 
-/**
- * Verify access token from cookies
- * Lightweight check - only validates JWT signature and expiry
- */
+type RequestWithUser = Request & { userID?: string; sessionId?: string };
+
+function sha256(v: string) {
+	return crypto.createHash("sha256").update(v).digest("hex");
+}
+
+/** Verify access token — lightweight, signature + expiry only */
 export const accessTokenHandlerFunction = async (
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	sessionModel: SessionStaticMethods,
+	_sessionModel: SessionStaticMethods,
 ) => {
 	const accessToken = req.cookies.acToken;
 	if (!accessToken) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Access token not found",
-					"Unauthorized",
-					true,
-				),
-			);
+		return res.status(401).json(tokenMiddlewareResponse(false, "Access token not found", "Unauthorized", true));
 	}
+	const decoded = jwt.verify(accessToken, config.ACCESS_TOKEN_JWT_SECRET, {
+		algorithms: AC_ALGOS,
+		issuer: ISS,
+		audience: AUD,
+	}) as JwtPayload;
 
-	// Verify JWT signature and expiry (throws error if invalid)
-	const decoded = jwt.verify(
-		accessToken,
-		config.ACCESS_TOKEN_JWT_SECRET,
-	) as JwtPayload;
-	if (!decoded) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Invalid access token",
-					"InvalidToken",
-					true,
-				),
-			);
-	}
-
-	req.userID = decoded.id;
+	req.userID    = decoded.id;
 	req.sessionId = decoded.sessionId;
 	next();
 };
 
 /**
- * Verify refresh token and check session validity
- * Heavy check - validates JWT + database session + token family
+ * Refresh token handler — full rotation with atomic reuse detection.
+ * Uses findOneAndUpdate to atomically swap refreshJtiHash; if the presented
+ * jti hash is not the current one the token was already rotated (reuse) →
+ * revoke the session and return 401.
  */
 export const refreshTokenHandlerFunction = async (
 	req: RequestWithUser,
@@ -77,137 +53,56 @@ export const refreshTokenHandlerFunction = async (
 ) => {
 	const refreshToken = req.cookies.rfToken;
 	if (!refreshToken) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Refresh token not found",
-					"Unauthorized",
-					true,
-				),
-			);
+		return res.status(401).json(tokenMiddlewareResponse(false, "Refresh token not found", "Unauthorized", true));
 	}
 
-	// 1. Verify JWT signature and expiry
-	const decoded = jwt.verify(
-		refreshToken,
-		config.REFRESH_TOKEN_JWT_SECRET,
-	) as JwtPayload;
+	const decoded = jwt.verify(refreshToken, config.REFRESH_TOKEN_JWT_SECRET, {
+		algorithms: RF_ALGOS,
+		issuer: ISS,
+		audience: AUD,
+	}) as JwtPayload;
 
-	if (!decoded) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Invalid refresh token",
-					"InvalidToken",
-					true,
-				),
-			);
-	}
+	const presentedJtiHash = sha256(decoded.jti ?? "");
 
-	// 2. Find active session in database
-	const session = await sessionModel
-		.findOne({
-			userId: decoded.id,
-			status: "active",
-			deviceId: decoded.deviceId,
-			tokenFamily: decoded.tokenFamily,
-			isRevoked: false,
-		})
-		.select("+refreshTokenHash"); // Include select: false field
-
-	if (!session) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Session not found or revoked",
-					"SessionNotFound",
-					true,
-				),
-			);
-	}
-
-	// 3. Verify refresh token hash
-	const isTokenValid = await bcrypt.compare(
-		refreshToken,
-		session.refreshTokenHash,
+	// Atomic compare-and-swap: only succeeds if the stored hash matches
+	const session: SessionDocument | null = await (sessionModel as any).findOneAndUpdate(
+		{
+			userId:         decoded.id,
+			deviceId:       decoded.deviceId,
+			tokenFamily:    decoded.tokenFamily,
+			refreshJtiHash: presentedJtiHash,
+			isRevoked:      false,
+			status:         "active",
+		},
+		{ $set: { lastActivityAt: new Date() } },
+		{ new: true },
 	);
 
-	if (!isTokenValid) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Invalid refresh token",
-					"InvalidToken",
-					true,
-				),
-			);
+	if (!session) {
+		// Either the session doesn't exist OR the jti hash didn't match →
+		// treat as reuse: revoke the whole family and clear cookies.
+		logger.warn(`[auth] Refresh token reuse detected for user ${decoded.id} — revoking session`);
+		await sessionModel.revokeAllUserSessions(decoded.id, "Refresh token reuse detected");
+		res.clearCookie("rfToken");
+		res.clearCookie("acToken");
+		return res.status(401).json(
+			tokenMiddlewareResponse(false, "Security alert: session revoked. Please login again.", "TokenReuseDetected", true),
+		);
 	}
 
-	// 4. Check token family (theft detection)
-	if (decoded.tokenFamily && decoded.tokenFamily !== session.tokenFamily) {
-		// Token family mismatch = token theft detected
-		logger.warn(
-			`⚠️ Token theft detected for user ${decoded.id}. Revoking all sessions.`,
-		);
-
-		// Revoke all user sessions ("lose 1, lose all")
-		await sessionModel.revokeAllUserSessions(
-			decoded.id,
-			"Token theft detected",
-		);
-
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Security alert: All sessions revoked. Please login again.",
-					"TokenTheftDetected",
-					true,
-				),
-			);
-	}
-
-	// 5. Check session expiry
 	if (session.refreshTokenExpiresAt < new Date()) {
 		await session.revoke("Token expired");
-
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Refresh token expired",
-					"TokenExpired",
-					true,
-				),
-			);
+		return res.status(401).json(tokenMiddlewareResponse(false, "Refresh token expired", "TokenExpired", true));
 	}
 
-	// 6. Update last activity
-	await session.updateActivity();
-
-	// Attach to request
-	req.userID = decoded.id;
+	req.userID    = decoded.id;
 	req.sessionId = session._id.toString();
-
 	next();
 };
 
 /**
- * Session presence check via refresh token cookie.
- * Use when a valid browser session is required but full token-rotation
- * security (bcrypt, family check) is not needed — e.g. client-admin routes.
- *
- * Cost: 1 JWT verify (CPU) + 1 indexed DB read. No bcrypt, no writes.
+ * Session guard — verifies the refresh token's jti matches the session's
+ * current refreshJtiHash. Used on client-admin routes.
  */
 export const sessionGuardHandlerFunction = async (
 	req: RequestWithUser,
@@ -217,36 +112,41 @@ export const sessionGuardHandlerFunction = async (
 ) => {
 	const refreshToken = req.cookies.rfToken;
 	if (!refreshToken) {
-		return res.status(401).json(
-			tokenMiddlewareResponse(false, "No active session", "Unauthorized", true),
-		);
+		return res.status(401).json(tokenMiddlewareResponse(false, "No active session", "Unauthorized", true));
 	}
 
-	const decoded = jwt.verify(
-		refreshToken,
-		config.REFRESH_TOKEN_JWT_SECRET,
-	) as JwtPayload;
+	const decoded = jwt.verify(refreshToken, config.REFRESH_TOKEN_JWT_SECRET, {
+		algorithms: RF_ALGOS,
+		issuer: ISS,
+		audience: AUD,
+	}) as JwtPayload;
 
-	const session: SessionDocument | null = await sessionModel.findOne({
-		userId: decoded.id,
-		status: "active",
-		isRevoked: false,
-	}, "_id");
+	const presentedJtiHash = sha256(decoded.jti ?? "");
+
+	const session: SessionDocument | null = await (sessionModel as any).findOne(
+		{
+			userId:         decoded.id,
+			deviceId:       decoded.deviceId,
+			tokenFamily:    decoded.tokenFamily,
+			refreshJtiHash: presentedJtiHash,
+			isRevoked:      false,
+			status:         "active",
+		},
+		"_id",
+	);
 
 	if (!session) {
-		return res.status(401).json(
-			tokenMiddlewareResponse(false, "Session expired or revoked", "SessionInvalid", true),
-		);
+		return res.status(401).json(tokenMiddlewareResponse(false, "Session expired or revoked", "SessionInvalid", true));
 	}
 
-	req.userID = decoded.id;
+	req.userID    = decoded.id;
 	req.sessionId = session._id.toString();
 	next();
 };
 
 /**
- * Strict middleware that checks both access token AND session validity
- * Use for sensitive operations (delete account, change password, etc.)
+ * Strict auth — checks access token AND that the session it references
+ * is still active. Use for sensitive operations.
  */
 export const strictAuthHandlerFunction = async (
 	req: RequestWithUser,
@@ -255,47 +155,28 @@ export const strictAuthHandlerFunction = async (
 	sessionModel: SessionStaticMethods,
 ) => {
 	const accessToken = req.cookies.acToken;
-
 	if (!accessToken) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Access token required",
-					"Unauthorized",
-					true,
-				),
-			);
+		return res.status(401).json(tokenMiddlewareResponse(false, "Access token required", "Unauthorized", true));
 	}
 
-	const decoded = jwt.verify(
-		accessToken,
-		config.ACCESS_TOKEN_JWT_SECRET,
-	) as JwtPayload;
+	const decoded = jwt.verify(accessToken, config.ACCESS_TOKEN_JWT_SECRET, {
+		algorithms: AC_ALGOS,
+		issuer: ISS,
+		audience: AUD,
+	}) as JwtPayload;
 
-	// Verify session still exists and is active
 	const session: SessionDocument | null = await sessionModel.findOne({
-		userId: decoded.id,
-		status: "active",
+		_id:       decoded.sessionId,
+		userId:    decoded.id,
+		status:    "active",
 		isRevoked: false,
 	});
 
 	if (!session) {
-		return res
-			.status(401)
-			.json(
-				tokenMiddlewareResponse(
-					false,
-					"Session expired or revoked",
-					"SessionInvalid",
-					true,
-				),
-			);
+		return res.status(401).json(tokenMiddlewareResponse(false, "Session expired or revoked", "SessionInvalid", true));
 	}
 
-	req.userID = decoded.id;
+	req.userID    = decoded.id;
 	req.sessionId = session._id.toString();
-
 	next();
 };

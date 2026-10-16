@@ -66,9 +66,14 @@ export const sessionSchema = new mongoose.Schema(
 		},
 
 		// ============ TOKEN HASHES (Audit Trail Only) ============
+		/** SHA-256 hex of the current refresh token jti. Used for atomic rotation + reuse detection. */
+		refreshJtiHash: {
+			type: String,
+			select: false,
+		},
+		/** @deprecated legacy bcrypt hash — kept so old session docs don't break reads */
 		refreshTokenHash: {
 			type: String,
-			required: [true, "Refresh token is required"],
 			select: false,
 		},
 		/**
