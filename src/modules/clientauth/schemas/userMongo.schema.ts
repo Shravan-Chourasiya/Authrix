@@ -109,6 +109,8 @@ const clientUserSchema = new mongoose.Schema(
 
 // Primary lookup: clientId + email — unique per tenant, used for register/login/OTP flows
 clientUserSchema.index({ clientId: 1, email: 1 }, { unique: true });
+clientUserSchema.index({ clientId: 1, _id: 1 });
+clientUserSchema.index({ clientId: 1, status: 1, _id: 1 });
 
 // TTL: auto-purge soft-deleted users once scheduledDeletionAt is reached
 // sparse: true so documents without this field are ignored by the TTL worker

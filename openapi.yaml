@@ -15,6 +15,8 @@ tags:
     description: Subscription purchase and payment routes
   - name: Api Keys
     description: API key management routes
+  - name: Client Admin
+    description: Tenant-scoped end-user administration routes
 paths:
   /api/v1/auth/register:
     post:
@@ -348,6 +350,296 @@ paths:
         '200':
           description: OTP resent
 
+  /api/v1/client/admin/users:
+    get:
+      tags: [Client Admin]
+      summary: List tenant users with cursor pagination
+      description: Requires an API key and a refresh-token session owned by that key.
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      responses:
+        '200':
+          description: Tenant users and the next cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [items, nextCursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                      nextCursor:
+                        type: string
+                        nullable: true
+        '400':
+          description: Invalid pagination query
+        '403':
+          description: Session does not own the API key
+    post:
+      tags: [Client Admin]
+      summary: Create a tenant user
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newUserData]
+              properties:
+                newUserData:
+                  type: object
+                  additionalProperties: false
+                  required: [email, username, password]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    username:
+                      type: string
+                      minLength: 3
+                      maxLength: 40
+                    password:
+                      type: string
+                      minLength: 8
+                    role:
+                      type: string
+                      enum: [admin, moderator, user]
+                    status:
+                      type: string
+                      enum: [active, suspended]
+                    profile:
+                      $ref: '#/components/schemas/ClientUserProfile'
+      responses:
+        '201':
+          description: User created; sensitive fields are omitted
+        '400':
+          description: Invalid request or forbidden fields supplied
+        '403':
+          description: Session does not own the API key
+  /api/v1/client/admin/users/filter:
+    get:
+      tags: [Client Admin]
+      summary: Filter tenant users by status with cursor pagination
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: query
+          name: status
+          required: true
+          schema:
+            type: string
+            enum: [active, inactive, suspended, pending, deleted, blacklisted]
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      responses:
+        '200':
+          description: Filtered tenant users and the next cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [items, nextCursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                      nextCursor:
+                        type: string
+                        nullable: true
+        '400':
+          description: Invalid status or pagination query
+        '403':
+          description: Session does not own the API key
+  /api/v1/client/admin/users/{userId}:
+    parameters:
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F]{24}$'
+    patch:
+      tags: [Client Admin]
+      summary: Update editable tenant-user fields
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userNewData]
+              properties:
+                userNewData:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    username:
+                      type: string
+                    role:
+                      type: string
+                      enum: [admin, moderator, user]
+                    status:
+                      type: string
+                      enum: [active, suspended]
+                    profile:
+                      $ref: '#/components/schemas/ClientUserProfile'
+      responses:
+        '200':
+          description: User updated
+        '400':
+          description: Invalid request or forbidden fields supplied
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+    delete:
+      tags: [Client Admin]
+      summary: Schedule deletion of a tenant user
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      responses:
+        '200':
+          description: User deletion scheduled
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+  /api/v1/client/admin/users/{userId}/password:
+    patch:
+      tags: [Client Admin]
+      summary: Change a tenant user's password
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newPassword]
+              properties:
+                newPassword:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Password changed; password fields are omitted
+        '400':
+          description: Invalid or previously used password
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+  /api/v1/client/admin/users/{userId}/status:
+    patch:
+      tags: [Client Admin]
+      summary: Blacklist or unblacklist a tenant user
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action:
+                      type: string
+                      enum: [blacklist]
+                    blackListReason:
+                      type: string
+                      maxLength: 500
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action:
+                      type: string
+                      enum: [unblacklist]
+      responses:
+        '200':
+          description: User status updated
+        '400':
+          description: Invalid status action
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+
   /api/v1/is-user:
     get:
       tags: [General]
@@ -591,6 +883,10 @@ paths:
 
 components:
   securitySchemes:
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
     accessCookie:
       type: apiKey
       in: cookie
@@ -608,6 +904,28 @@ components:
       in: cookie
       name: devid
   schemas:
+    ClientUserProfile:
+      type: object
+      additionalProperties: false
+      properties:
+        firstName:
+          type: string
+          maxLength: 50
+        lastName:
+          type: string
+          maxLength: 50
+        avatarUrl:
+          type: string
+          format: uri
+        bio:
+          type: string
+          maxLength: 500
+        dateOfBirth:
+          type: string
+          format: date-time
+        phoneNumber:
+          type: string
+          pattern: '^\+?[1-9]\d{1,14}$'
     RegisterRequest:
       type: object
       required: [username, email, password]

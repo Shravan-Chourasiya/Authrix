@@ -11,6 +11,14 @@ import { createMiddlewareWrapper } from "../utils/middlewareWrapper.js";
 import { asyncErrorHandler } from "../utils/asynchandler.utils.js";
 import { clientApiRateLimiter } from "../modules/clientauth/utils/rateLimiters.js";
 import { apikeyUsageLimiter } from "../middlewares/ratelimiting.middleware.js";
+import { ZodValidatorMiddleware } from "../middlewares/zodvalidation.middleware.js";
+import {
+	adminAddNewUserSchema,
+	adminModifyUserSchema,
+	adminSetUserPasswordSchema,
+	adminUserStatusSchema,
+} from "../libs/zod/clientAdmin.zodschema.js";
+import { requireApiOwnerSession } from "../middlewares/requireApiOwnerSession.middleware.js";
 
 export function createClientAdminRouter({
 	clientUserModel,
@@ -54,6 +62,7 @@ export function createClientAdminRouter({
 		clientApiRateLimiter,
 		apikeyUsageLimiter,
 		sessionGuard,
+		requireApiOwnerSession,
 	);
 
 	router.get("/users", (req, res, next) =>
@@ -65,12 +74,25 @@ export function createClientAdminRouter({
 		clientAdminControllers.getFilteredUsersList(req, res, next, clientUserModel),
 	);
 
-	router.post("/users", (req, res, next) =>
-		clientAdminControllers.addUser(req, res, next, clientUserModel),
+	router.post(
+		"/users",
+		ZodValidatorMiddleware(adminAddNewUserSchema),
+		(req, res, next) =>
+			clientAdminControllers.addUser(req, res, next, clientUserModel),
 	);
 
-	router.patch("/users/:userId", (req, res, next) =>
-		clientAdminControllers.modifyUser(req, res, next, clientUserModel),
+	router.patch(
+		"/users/:userId/password",
+		ZodValidatorMiddleware(adminSetUserPasswordSchema),
+		(req, res, next) =>
+			clientAdminControllers.setUserPassword(req, res, next, clientUserModel),
+	);
+
+	router.patch(
+		"/users/:userId",
+		ZodValidatorMiddleware(adminModifyUserSchema),
+		(req, res, next) =>
+			clientAdminControllers.modifyUser(req, res, next, clientUserModel),
 	);
 
 	// DELETE on resource directly — no /delete suffix
@@ -79,13 +101,27 @@ export function createClientAdminRouter({
 	);
 
 	// unified status endpoint — action passed in body: { action: "blacklist" | "unblacklist" }
-	router.patch("/users/:userId/status", (req, res, next) => {
-		const { action } = req.body as { action?: string };
-		if (action === "unblacklist") {
-			return clientAdminControllers.unBlackListUser(req, res, next, clientUserModel);
-		}
-		return clientAdminControllers.blackListOrBlockUser(req, res, next, clientUserModel);
-	});
+	router.patch(
+		"/users/:userId/status",
+		ZodValidatorMiddleware(adminUserStatusSchema),
+		(req, res, next) => {
+			const { action } = req.body as { action?: string };
+			if (action === "unblacklist") {
+				return clientAdminControllers.unBlackListUser(
+					req,
+					res,
+					next,
+					clientUserModel,
+				);
+			}
+			return clientAdminControllers.blackListOrBlockUser(
+				req,
+				res,
+				next,
+				clientUserModel,
+			);
+		},
+	);
 
 	return router;
 }

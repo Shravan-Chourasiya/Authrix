@@ -2,75 +2,114 @@ import z from "zod";
 import {
 	emailSchema,
 	passwordSchema,
-	usernameSchema,
 } from "./auth.zodschema.js";
 
-// Partial patch — every field optional so an admin can edit a subset without
-// resending the full current user object (fetch-then-merge on the client).
-export const adminModifyUserSchema = z.object({
-	userNewData: z.object({
-		email: z.string().email().optional(),
-		username: z.string().optional(),
-		emailVerified: z.boolean().optional(),
-		verifiedAt: z.date().optional(),
+const clientRoleSchema = z.enum(["admin", "moderator", "user"]);
+const clientStatusSchema = z.enum(["active", "suspended"]);
+const clientUserStatusFilterSchema = z.enum([
+	"active",
+	"inactive",
+	"suspended",
+	"pending",
+	"deleted",
+	"blacklisted",
+]);
 
-		// Profile
-		profile: z.object({
-			firstName: z.string().optional(),
-			lastName: z.string().optional(),
-			avatarUrl: z.string().url().optional(),
-			bio: z.string().optional(),
-			dateOfBirth: z.date().optional(),
-			phoneNumber: z.string().optional(),
-		}).optional(),
+const adminProfileSchema = z
+	.object({
+		firstName: z.string().max(50).optional(),
+		lastName: z.string().max(50).optional(),
+		avatarUrl: z.string().url().optional(),
+		bio: z.string().max(500).optional(),
+		dateOfBirth: z
+			.string()
+			.refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date")
+			.optional(),
+		phoneNumber: z.string().regex(/^\+?[1-9]\d{1,14}$/).optional(),
+	})
+	.strict()
+	.refine((profile) => Object.keys(profile).length > 0, {
+		message: "At least one profile field is required",
+	});
 
-		// Access control
-		role: z.enum(["admin", "moderator", "user"]).optional(),
-		status: z.enum([
-			"active",
-			"inactive",
-			"suspended",
-			"pending",
-			"deleted",
-			"blacklisted",
-		]).optional(),
+const adminEditableUserFields = z
+	.object({
+		email: emailSchema.optional(),
+		username: z
+			.string()
+			.min(3)
+			.max(40)
+			.regex(/^[a-zA-Z0-9_]+$/)
+			.optional(),
+		role: clientRoleSchema.optional(),
+		profile: adminProfileSchema.optional(),
+		status: clientStatusSchema.optional(),
+	})
+	.strict()
+	.refine((fields) => Object.values(fields).some((value) => value !== undefined), {
+		message: "At least one editable field is required",
+	});
 
-		// Security flags
-		twoFactorEnabled: z.boolean().optional(),
-		failedLoginAttempts: z.number().int().nonnegative().optional(),
-		accountLockedUntil: z.date().optional(),
-		lastFailedLoginAt: z.date().optional(),
-
-		// Soft delete / blacklist
-		isDeleted: z.boolean().optional(),
-		deletedAt: z.date().optional(),
-		scheduledDeletionAt: z.date().optional(),
-		blackListReason: z.string().optional(),
-		blackListedAt: z.date().optional(),
-	}),
-});
+export const adminModifyUserSchema = z
+	.object({
+		userNewData: adminEditableUserFields,
+	})
+	.strict();
 
 export type AdminEditableClientUserDataType = z.infer<
-	typeof adminModifyUserSchema.shape.userNewData
+	typeof adminEditableUserFields
 >;
 
-export const adminAddNewUserSchema = z.object({
-	newUserData: z.object({
-		email: emailSchema,
-		username: usernameSchema,
-		password: passwordSchema,
-		emailVerified: z.boolean(),
-		verifiedAt: z.date().optional(),
+export const adminAddNewUserSchema = z
+	.object({
+		newUserData: z
+			.object({
+				email: emailSchema,
+				username: z
+					.string()
+					.min(3)
+					.max(40)
+					.regex(/^[a-zA-Z0-9_]+$/),
+				password: passwordSchema,
+				role: clientRoleSchema.optional(),
+				status: clientStatusSchema.optional(),
+				profile: adminProfileSchema.optional(),
+			})
+			.strict(),
+	})
+	.strict();
 
-		// Access control
-		role: z.enum(["admin", "moderator", "user"]),
-		status: z.enum([
-			"active",
-			"inactive",
-			"suspended",
-			"pending",
-			"deleted",
-			"blacklisted",
-		]),
-	}),
-});
+export const adminSetUserPasswordSchema = z
+	.object({
+		newPassword: passwordSchema,
+	})
+	.strict();
+
+export const adminUserListQuerySchema = z
+	.object({
+		limit: z.coerce.number().int().min(1).max(100).default(50),
+		cursor: z.string().regex(/^[0-9a-f]{24}$/i).optional(),
+	})
+	.strict();
+
+export const adminFilteredUserListQuerySchema = z
+	.object({
+		status: clientUserStatusFilterSchema,
+		limit: z.coerce.number().int().min(1).max(100).default(50),
+		cursor: z.string().regex(/^[0-9a-f]{24}$/i).optional(),
+	})
+	.strict();
+
+export const adminUserStatusSchema = z.discriminatedUnion("action", [
+	z
+		.object({
+			action: z.literal("blacklist"),
+			blackListReason: z.string().max(500).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			action: z.literal("unblacklist"),
+		})
+		.strict(),
+]);
