@@ -1,6 +1,5 @@
 import { NextFunction, Request, Response } from "express";
-import { JwtPayload } from "jsonwebtoken";
-import jwt from "jsonwebtoken";
+import jwt, { JwtPayload } from "jsonwebtoken";
 import { config } from "../../../configs/app.config.js";
 import {
 	apiKeyCreationSchema,
@@ -8,10 +7,8 @@ import {
 } from "../../../libs/zod/apikey.zodschema.js";
 import * as z from "zod";
 import crypto from "crypto";
-import bcrypt from "bcryptjs";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
-import mongoose from "mongoose";
-import { Model } from "mongoose";
+import mongoose, { Model } from "mongoose";
 import {
 	ApiKeyDocument,
 	ApiKeyStaticMethods,
@@ -20,6 +17,28 @@ import {
 	UserDocument,
 	UserStaticMethods,
 } from "../../../types/mongoModels/user.type.js";
+
+/**
+ * Generate a v2 API key.
+ * Format: tk_<env>_<publicId>_<secret>
+ * - publicId: 12 hex chars, unique index for DB lookup
+ * - secret:   32 random bytes as hex
+ * - secretHash: HMAC-SHA256(secret, API_KEY_PEPPER) stored in DB
+ */
+function generateApiKey(env: string): {
+	fullKey: string;
+	publicId: string;
+	secretHash: string;
+	keyHint: string;
+} {
+	const publicId   = crypto.randomBytes(6).toString("hex");  // 12 hex chars
+	const secret     = crypto.randomBytes(32).toString("hex"); // 64 hex chars
+	const pepper     = process.env.API_KEY_PEPPER ?? "";
+	const secretHash = crypto.createHmac("sha256", pepper).update(secret).digest("hex");
+	const fullKey    = `tk_${env}_${publicId}_${secret}`;
+	const keyHint    = secret.slice(-4);
+	return { fullKey, publicId, secretHash, keyHint };
+}
 
 export const createApiKeyController = async (
 	req: Request,
@@ -104,16 +123,18 @@ export const createApiKeyController = async (
 					standardResponse(false, "User is forbidden from creating API keys"),
 				);
 		}
-		const apiKeyValue = `tk_${env}_${crypto.randomBytes(16).toString("hex")}`;
-		const keyHash = await bcrypt.hash(apiKeyValue, 12);
+		const { fullKey, publicId, secretHash, keyHint } = generateApiKey(env);
 
 		const apiKey: ApiKeyDocument = await apiKeyModel.create({
 			userId,
 			name,
 			...(description !== undefined && { description }),
-			keyHash,
-			keyPrefix: apiKeyValue.slice(0, 8),
-			keyHint: apiKeyValue.slice(-4),
+			publicId,
+			secretHash,
+			keyVersion: 2,
+			keyHash: "",        // unused for v2; kept so schema doesn't reject
+			keyPrefix: `tk_${env}`,
+			keyHint,
 			subscriptionType: user.subscriptionType,
 			scopes,
 			keyStatus: "active",
@@ -124,12 +145,12 @@ export const createApiKeyController = async (
 
 		user.apiKeyCount = (user.apiKeyCount || 0) + 1;
 		await user.save();
-	
+
 		return res.status(201).json(
 			standardResponse(true, "API key created successfully", {
-				apiKey: apiKeyValue,
+				apiKey: fullKey,
 				apiKeyId: apiKey._id,
-				apiKeyPrefix: apiKey.keyPrefix,
+				apiKeyHint: keyHint,
 				apiKeyCreatorId: apiKey.userId,
 			}),
 		);

@@ -4,6 +4,13 @@ export type ApiKeyType = {
 	userId: string;
 	name: string;
 	description?: string;
+	/** v2 keys: HMAC-SHA256(secret, API_KEY_PEPPER) hex. select:false */
+	secretHash: string;
+	/** v2 keys: unique random public identifier used for DB lookup */
+	publicId: string;
+	/** 1 = legacy bcrypt (rejected), 2 = HMAC-SHA256 */
+	keyVersion: number;
+	/** @deprecated kept for legacy reads only */
 	keyHash: string;
 	keyPrefix: string;
 	keyHint: string;

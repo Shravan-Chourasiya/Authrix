@@ -1,5 +1,5 @@
+import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
-import bcrypt from "bcryptjs";
 import { standardResponse } from "../utils/apiResponse.utils.js";
 import {
 	ApiKeyDocument,
@@ -12,65 +12,91 @@ type RequestWithApiOwner = Request & {
 	apiKeyDoc?:  ApiKeyDocument;
 };
 
+// Generic 401 used for every "key not found / wrong secret / malformed" case
+// so timing and response body give no information about which check failed.
+const GENERIC_401 = standardResponse(false, "Unauthorized: Invalid or revoked API key");
+
+/**
+ * Parse a v2 key of the form  tk_<env>_<publicId>_<secret>
+ * Returns null if the format doesn't match (malformed / legacy key).
+ */
+function parseApiKey(raw: string): { publicId: string; secret: string } | null {
+	// Expected: tk_<env>_<publicId>_<secret>  (exactly 4 underscore-separated parts)
+	const parts = raw.split("_");
+	if (parts.length !== 4 || parts[0] !== "tk") return null;
+	const publicId = parts[2];
+	const secret   = parts[3];
+	if (!publicId || !secret) return null;
+	return { publicId, secret };
+}
+
 export const apikeyHandlerFunction = async (
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
 	apiKeyModel: ApiKeyStaticMethods,
 ) => {
-	const apiKey = req.headers["x-api-key"] as string | undefined;
+	const rawKey = req.headers["x-api-key"] as string | undefined;
 
-	if (!apiKey || typeof apiKey !== "string") {
-		// Stamp a machine-readable label so the security collector (P3) can
-		// group this anonymous 401 without scraping the response body.
+	if (!rawKey || typeof rawKey !== "string") {
 		res.locals.errorCode = "MISSING_KEY";
-		return res
-			.status(401)
-			.json(standardResponse(false, "Unauthorized: API key is missing"));
+		return res.status(401).json(standardResponse(false, "Unauthorized: API key is missing"));
 	}
 
-	// Extract prefix (first 8 chars) to narrow DB lookup before bcrypt compare
-	const keyPrefix = apiKey.substring(0, 8);
+	const parsed = parseApiKey(rawKey);
+	if (!parsed) {
+		// Malformed key — same response as unknown key (KEY-C1)
+		res.locals.errorCode = "INVALID_KEY";
+		return res.status(401).json(GENERIC_401);
+	}
 
+	const { publicId, secret } = parsed;
+
+	// Look up by publicId (unique index) — O(1), no prefix collision (KEY-C1)
 	const apiKeyDoc: ApiKeyDocument | null = await apiKeyModel
-		.findOne({
-			keyPrefix,
-			keyStatus: "active",
-			isRevoked: false,
-			isBlacklisted: false,
-		})
-		.select("+keyHash");
+		.findOne({ publicId, keyVersion: 2 })
+		.select("+secretHash");
 
 	if (!apiKeyDoc) {
-		// Indistinguishable "invalid | revoked | blacklisted" — matches the
-		// security-events filter list REVOKED_KEY/BLACKLISTED buckets.
-		res.locals.errorCode = apiKey ? "REVOKED_KEY" : "MISSING_KEY";
-		return res
-			.status(401)
-			.json(
-				standardResponse(false, "Unauthorized: Invalid or revoked API key"),
-			);
+		res.locals.errorCode = "REVOKED_KEY";
+		return res.status(401).json(GENERIC_401);
 	}
 
-	// Check expiry
+	// Verify secret with HMAC-SHA256 + timingSafeEqual BEFORE any status check
+	// so we don't leak whether a key exists via timing (KEY-H1)
+	const pepper = process.env.API_KEY_PEPPER ?? "";
+	const presented = Buffer.from(
+		crypto.createHmac("sha256", pepper).update(secret).digest("hex"),
+	);
+	const stored = Buffer.from(apiKeyDoc.secretHash);
+
+	const secretValid =
+		presented.length === stored.length &&
+		crypto.timingSafeEqual(presented, stored);
+
+	if (!secretValid) {
+		res.locals.errorCode = "INVALID_KEY";
+		return res.status(401).json(GENERIC_401);
+	}
+
+	// Only AFTER secret matches do we check revocation / expiry / blacklist
+	if (apiKeyDoc.isRevoked || apiKeyDoc.keyStatus === "revoked") {
+		res.locals.errorCode = "REVOKED_KEY";
+		return res.status(401).json(standardResponse(false, "Unauthorized: API key has been revoked"));
+	}
+	if (apiKeyDoc.isBlacklisted || apiKeyDoc.keyStatus === "blacklisted") {
+		res.locals.errorCode = "BLACKLISTED_KEY";
+		return res.status(401).json(standardResponse(false, "Unauthorized: API key is blacklisted"));
+	}
 	if (apiKeyDoc.expiresAt && new Date() > apiKeyDoc.expiresAt) {
 		res.locals.errorCode = "KEY_EXPIRED";
-		return res
-			.status(401)
-			.json(standardResponse(false, "Unauthorized: API key has expired"));
+		return res.status(401).json(standardResponse(false, "Unauthorized: API key has expired"));
 	}
-
-	// Verify full key against stored hash
-	const isValid = await bcrypt.compare(apiKey, apiKeyDoc.keyHash);
-	if (!isValid) {
+	if (apiKeyDoc.keyStatus !== "active") {
 		res.locals.errorCode = "INVALID_KEY";
-		return res
-			.status(401)
-			.json(standardResponse(false, "Unauthorized: Invalid API key"));
+		return res.status(401).json(GENERIC_401);
 	}
 
-	// Attach owner's userId, key id, and the full validated doc for downstream
-	// resolvers (IP, scope) so they don't need to re-fetch.
 	req.apiOwnerId = apiKeyDoc.userId.toString();
 	req.apiKeyId   = String((apiKeyDoc._id as { toString(): string }).toString());
 	req.apiKeyDoc  = apiKeyDoc;
