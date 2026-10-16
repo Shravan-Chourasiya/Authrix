@@ -44,7 +44,8 @@ export const profileSchema = z.object({
 export const phoneNumberRegexSchema = z
 	.string()
 	.refine((val) => val.startsWith("+"), {
-		message: "Please add country code along with phone number (e.g. +9198xxxxxx)",
+		message:
+			"Please add country code along with phone number (e.g. +9198xxxxxx)",
 	})
 	.e164()
 	.regex(/^\+?[1-9]\d{1,14}$/, "Invalid phone number format");
@@ -161,3 +162,28 @@ export const totpSchema = z.object({
 		.length(6, "OTP must be exactly 6 digits")
 		.regex(/^\d{6}$/, "OTP must contain only digits"),
 });
+
+// AUTH-M2d: 2FA login verification — accepts either a TOTP token or a backup code
+export const twoFALoginVerifySchema = z
+	.object({
+		token: z
+			.string()
+			.length(6, "OTP must be exactly 6 digits")
+			.regex(/^\d{6}$/, "OTP must contain only digits")
+			.optional(),
+		backupCode: z.string().regex(/^[0-9a-f]{12}$/i).optional(),
+	})
+	.refine((data) => Boolean(data.token) !== Boolean(data.backupCode), {
+		message: "Provide either a TOTP token or a backup code",
+	});
+
+// AUTH-M2e: disabling 2FA requires both password and a valid TOTP code
+export const disable2FASchema = z.object({
+	password: z.string().min(8, "Password must be at least 8 characters"),
+	token: z
+		.string()
+		.length(6, "OTP must be exactly 6 digits")
+		.regex(/^\d{6}$/, "OTP must contain only digits"),
+});
+
+export const regenerateBackupCodesSchema = disable2FASchema;

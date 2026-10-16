@@ -117,8 +117,10 @@ export const emailPurposeMapper = (purpose: string): string => {
 };
 
 export const generateTOTPSecret = async (email: string) => {
+	// AUTH-L5: use APP_NAME env for the TOTP issuer label (was "MyApp").
+	const appName = config.APP_NAME || "Authrix";
 	const secret = speakeasy.generateSecret({
-		name: `MyApp (${email})`,
+		name: `${appName} (${email})`,
 		length: 24,
 	});
 	if (!secret || !secret.otpauth_url) {
@@ -145,6 +147,157 @@ export const verifyTOTP = (secret: string, token: string) => {
 		window: 1, // allow ±30s drift
 	});
 };
+
+/**
+ * Verify a TOTP code AND return the time step it was generated at.
+ * Used for replay protection (AUTH-M2): the caller stores the step and
+ * rejects any future code whose step is <= the stored value.
+ */
+export function verifyTOTPWithStep(
+	secret: string,
+	token: string,
+): { valid: boolean; step?: number } {
+	if (!secret || !token) return { valid: false };
+	const delta = speakeasy.totp.verifyDelta({
+		secret,
+		encoding: "base32",
+		token,
+		window: 1, // allow ±1 step (±30s drift)
+	});
+	if (!delta) return { valid: false };
+	const currentStep = Math.floor(Date.now() / 1000 / 30);
+	return { valid: true, step: currentStep + delta.delta };
+}
+
+// ── TOTP secret encryption at rest (AUTH-M2f) ─────────────────────────────────
+// AES-256-GCM with a 32-byte key from TOTP_ENC_KEY env.  Each encryption
+// uses a random 12-byte IV.  Stored format: iv:tag:ciphertext (all base64).
+// Legacy plaintext base32 secrets are detected by the absence of ":" and
+// returned as-is so they can be lazily re-encrypted after successful verify.
+
+const AES_ALGORITHM = "aes-256-gcm";
+const IV_LENGTH = 12;
+
+function getTotpKey(): Buffer {
+	const key = Buffer.from(config.TOTP_ENC_KEY, "base64");
+	if (
+		key.length !== 32 ||
+		key.toString("base64") !== config.TOTP_ENC_KEY
+	) {
+		throw new Error("TOTP_ENC_KEY must be 32 bytes (base64-encoded)");
+	}
+	return key;
+}
+
+/**
+ * Encrypt a TOTP secret (base32 string) for storage.
+ */
+export function encryptSecret(plaintext: string): string {
+	const key = getTotpKey();
+	const iv = crypto.randomBytes(IV_LENGTH);
+	const cipher = crypto.createCipheriv(AES_ALGORITHM, key, iv);
+	const ciphertext = Buffer.concat([
+		cipher.update(plaintext, "utf8"),
+		cipher.final(),
+	]);
+	const tag = cipher.getAuthTag();
+	return `${iv.toString("base64")}:${tag.toString("base64")}:${ciphertext.toString("base64")}`;
+}
+
+/**
+ * Decrypt a TOTP secret.  If the value has no ":" it is a legacy plaintext
+ * secret — return it as-is so the caller can re-encrypt and persist.
+ */
+export function decryptSecret(encrypted: string): string {
+	if (!encrypted || !encrypted.includes(":")) return encrypted;
+	const parts = encrypted.split(":");
+	if (parts.length !== 3) {
+		throw new Error("Stored TOTP secret has an invalid encrypted format");
+	}
+	const [ivPart, tagPart, ciphertextPart] = parts;
+	if (!ivPart || !tagPart || !ciphertextPart) {
+		throw new Error("Stored TOTP secret has invalid encryption data");
+	}
+	const key = getTotpKey();
+	const iv = Buffer.from(ivPart, "base64");
+	const tag = Buffer.from(tagPart, "base64");
+	const ciphertext = Buffer.from(ciphertextPart, "base64");
+	if (
+		iv.length !== IV_LENGTH ||
+		tag.length !== 16 ||
+		ciphertext.length === 0
+	) {
+		throw new Error("Stored TOTP secret has invalid encryption data");
+	}
+	const decipher = crypto.createDecipheriv(AES_ALGORITHM, key, iv);
+	decipher.setAuthTag(tag);
+	const plaintext = Buffer.concat([
+		decipher.update(ciphertext),
+		decipher.final(),
+	]);
+	return plaintext.toString("utf8");
+}
+
+/**
+ * Check whether a stored secret is already encrypted (has the iv:tag:ciphertext
+ * format) or is legacy plaintext.
+ */
+export function isSecretEncrypted(value: string): boolean {
+	return value.includes(":");
+}
+
+// ── Backup codes (AUTH-M2d) ───────────────────────────────────────────────────
+// 10 single-use codes generated on 2FA enable.  Only SHA-256 hashes are
+// stored; the plaintext codes are returned once to the user.
+
+/**
+ * Generate 10 random backup codes and their SHA-256 hashes.
+ * Returns { codes (plaintext, shown once), hashes (for storage) }.
+ */
+export function generateBackupCodes(): {
+	codes: string[];
+	hashes: string[];
+} {
+	const codes: string[] = [];
+	const hashes: string[] = [];
+	for (let i = 0; i < 10; i++) {
+		const code = crypto.randomBytes(6).toString("hex"); // 12 hex chars
+		codes.push(code);
+		hashes.push(hashBackupCode(code));
+	}
+	return { codes, hashes };
+}
+
+export function hashBackupCode(backupCode: string): string {
+	return crypto
+		.createHash("sha256")
+		.update(backupCode.trim().toLowerCase())
+		.digest("hex");
+}
+
+/**
+ * Verify a backup code against a list of stored hashes using timingSafeEqual.
+ * Returns the index of the matching unused code, or -1.
+ */
+export function findBackupCodeIndex(
+	backupCode: string,
+	storedHashes: { hash: string; used: boolean }[],
+): number {
+	const providedHash = hashBackupCode(backupCode);
+	const providedBuf = Buffer.from(providedHash, "hex");
+	for (let i = 0; i < storedHashes.length; i++) {
+		const storedCode = storedHashes[i];
+		if (!storedCode || storedCode.used) continue;
+		const storedBuf = Buffer.from(storedCode.hash, "hex");
+		if (
+			storedBuf.length === providedBuf.length &&
+			crypto.timingSafeEqual(storedBuf, providedBuf)
+		) {
+			return i;
+		}
+	}
+	return -1;
+}
 
 export const issueTokensAndCreateSession = async (
 	req: Request,

@@ -15,6 +15,9 @@ import {
 	profileUpdateSchema,
 	emailSchema,
 	totpSchema,
+	twoFALoginVerifySchema,
+	disable2FASchema,
+	regenerateBackupCodesSchema,
 	phoneNumberSchema,
 	phoneVerificationSchema,
 	forgotPasswordResetSchema,
@@ -25,6 +28,7 @@ import {
 	otpGenerationLimiter,
 	otpVerificationLimiter,
 	profileUpdateLimiter,
+	twoFAVerifyLimiter,
 } from "../middlewares/ratelimiting.middleware.js";
 import { fileUploadMiddleware } from "../middlewares/fileupload.middleware.js";
 import { createMiddlewareWrapper } from "../utils/middlewareWrapper.js";
@@ -201,7 +205,8 @@ export function createAuthRouter({
 
 	router.post(
 		"/account/2fa/verify",
-		ZodValidatorMiddleware(totpSchema),
+		twoFAVerifyLimiter,
+		ZodValidatorMiddleware(twoFALoginVerifySchema),
 		(req: any, res, next) =>
 			authControllers.verify2FAController(
 				req,
@@ -214,9 +219,23 @@ export function createAuthRouter({
 	router.post(
 		"/account/2fa/disable",
 		accessTokenHandler,
-		ZodValidatorMiddleware(totpSchema),
+		twoFAVerifyLimiter,
+		ZodValidatorMiddleware(disable2FASchema),
 		(req: any, res, next) =>
 			authControllers.disable2FAController(req, res, next, userModel),
+	);
+	router.post(
+		"/account/2fa/backup-codes/regenerate",
+		accessTokenHandler,
+		twoFAVerifyLimiter,
+		ZodValidatorMiddleware(regenerateBackupCodesSchema),
+		(req, res, next) =>
+			authControllers.regenerate2FABackupCodesController(
+				req,
+				res,
+				next,
+				userModel,
+			),
 	);
 
 	router.post(

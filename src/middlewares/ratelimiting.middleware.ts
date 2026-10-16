@@ -6,6 +6,8 @@ import RedisStore, {
 import type { Request, Response } from "express";
 import { redisClient } from "../configs/redis.init.js";
 import crypto from "crypto";
+import jwt from "jsonwebtoken";
+import { config } from "../configs/app.config.js";
 import constants from "../constants.js";
 import { APP_REDIS_PREFIXES } from "../constants.js";
 
@@ -36,7 +38,6 @@ const rateLimitHandler = (req: Request, res: Response) => {
 	});
 };
 
-
 // ============ GENERAL API RATE LIMITER ============
 export const apiRateLimiter = rateLimit({
 	windowMs: constants.GENERAL_API_RL_TIME_WINDOW_MS, // 15 minutes
@@ -56,14 +57,16 @@ export const apiRateLimiter = rateLimit({
 	skip: (req) => req.method === "OPTIONS", // Skip preflight
 });
 
-
 // ============ AUTH RATE LIMITER (Login/Register) — email+IP composite ============
 export const authRateLimiter = rateLimit({
 	windowMs: constants.AUTH_RL_TIME_WINDOW_MS,
 	limit: constants.AUTH_RATE_LIMIT_MAX,
 	standardHeaders: "draft-7",
 	legacyHeaders: false,
-	store: new RedisStore({ sendCommand, prefix: APP_REDIS_PREFIXES.RATE_LIMIT_AUTH }),
+	store: new RedisStore({
+		sendCommand,
+		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_AUTH,
+	}),
 	keyGenerator: (req) => {
 		// AUTH-M6: composite email+IP key; read body defensively
 		const rawEmail = (req.body as Record<string, unknown>)?.email;
@@ -81,8 +84,12 @@ export const authIpRateLimiter = rateLimit({
 	limit: constants.AUTH_RATE_LIMIT_MAX * 5, // looser per-IP cap
 	standardHeaders: "draft-7",
 	legacyHeaders: false,
-	store: new RedisStore({ sendCommand, prefix: `${APP_REDIS_PREFIXES.RATE_LIMIT_AUTH}:ip` }),
-	keyGenerator: (req) => `ip:${ipKeyGenerator((req.ip as string) || "unknown")}`,
+	store: new RedisStore({
+		sendCommand,
+		prefix: `${APP_REDIS_PREFIXES.RATE_LIMIT_AUTH}:ip`,
+	}),
+	keyGenerator: (req) =>
+		`ip:${ipKeyGenerator((req.ip as string) || "unknown")}`,
 	handler: rateLimitHandler,
 	skipSuccessfulRequests: true,
 });
@@ -122,6 +129,46 @@ export const otpVerificationLimiter = rateLimit({
 	},
 	handler: rateLimitHandler,
 	skipSuccessfulRequests: true, // Only count failed verifications
+});
+
+// ============ 2FA VERIFY RATE LIMITER (AUTH-M2c) ============
+// Per-user limiter keyed by userId from the temp token (verify endpoint) or
+// req.userID (disable endpoint).  5 attempts / 5 minutes, only failed
+// attempts count so a successful verification resets the window.
+export const twoFAVerifyLimiter = rateLimit({
+	windowMs: 5 * 60 * 1000, // 5 minutes
+	limit: 5, // 5 attempts
+	standardHeaders: "draft-7",
+	legacyHeaders: false,
+	store: new RedisStore({ sendCommand, prefix: "rl:2fa:" }),
+	keyGenerator: (req) => {
+		// For the verify endpoint the userId is in the temp-token cookie.
+		const tempToken = req.cookies?.tempToken;
+		if (tempToken && typeof tempToken === "string") {
+			try {
+				const decoded = jwt.verify(tempToken, config.TEMP_TOKEN_JWT_SECRET, {
+					algorithms: ["HS256"],
+					issuer: "authrix",
+					audience: "authrix-2fa",
+				});
+				if (
+					typeof decoded !== "string" &&
+					decoded.type === "temp" &&
+					typeof decoded.id === "string"
+				) {
+					return `user:${decoded.id}`;
+				}
+			} catch {
+				// Invalid temporary tokens are limited by IP instead.
+			}
+		}
+		// For the disable endpoint req.userID is set by accessTokenHandler.
+		const userId = (req as Request & { userID?: string }).userID;
+		if (userId) return `user:${userId}`;
+		return `ip:${ipKeyGenerator((req.ip as string) || "unknown")}`;
+	},
+	handler: rateLimitHandler,
+	skipSuccessfulRequests: true,
 });
 
 // ============ PROFILE UPDATE RATE LIMITER ============
@@ -180,7 +227,6 @@ export const apiCreationLimiter = rateLimit({
 	skipSuccessfulRequests: true, // Only count failed creation attempts
 });
 
-
 // ============ APIKEY UPDATION RATE LIMITER ============
 export const apiKeyUpdateLimiter = rateLimit({
 	windowMs: constants.APIKEY_UPDATE_RL_TIME_WINDOW_MS, // 10 minutes
@@ -217,6 +263,3 @@ export const apikeyUsageLimiter = rateLimit({
 	},
 	handler: rateLimitHandler,
 });
-
-
-

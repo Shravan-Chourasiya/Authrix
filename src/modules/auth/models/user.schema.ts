@@ -6,7 +6,12 @@ import type {
 } from "../../../types/mongoModels/user.type.js";
 import * as crypto from "crypto";
 import * as bcrypt from "bcryptjs";
-import { AUTH_CONSTANTS, USER_LIMITS, ROLE_RANK, type UserRole } from "../../../constants.js";
+import {
+	AUTH_CONSTANTS,
+	USER_LIMITS,
+	ROLE_RANK,
+	type UserRole,
+} from "../../../constants.js";
 
 export const userSchema = new mongoose.Schema(
 	{
@@ -227,9 +232,29 @@ export const userSchema = new mongoose.Schema(
 			select: false,
 		},
 
+		// AUTH-M2b: last accepted TOTP time step — reject codes whose step is
+		// <= this value to prevent replay within the ±1 step window.
+		twoFALastStep: {
+			type: Number,
+			default: 0,
+			select: false,
+		},
+
+		// AUTH-M2d: one-time backup codes. Only SHA-256 hashes are stored.
+		backupCodes: {
+			type: [
+				{
+					hash: { type: String, required: true },
+					used: { type: Boolean, default: false },
+				},
+			],
+			default: [],
+			select: false,
+		},
+
 		twoFA_Options: {
 			type: [String],
-			enum: ["email", "sms", "authenticator","none"],
+			enum: ["email", "sms", "authenticator", "none"],
 			default: [],
 			select: false,
 		},
@@ -324,8 +349,12 @@ userSchema.pre("save", async function () {
 	// that is a bug in the caller, but we must not double-hash it.
 	// The correct fix is to always call hashPassword() before assigning.
 	// We detect a real bcrypt hash by its $2a/$2b prefix AND length (60 chars).
-	if (this.passwordHash.startsWith("$2") && this.passwordHash.length === 60) return;
-	this.passwordHash = await bcrypt.hash(this.passwordHash, AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS);
+	if (this.passwordHash.startsWith("$2") && this.passwordHash.length === 60)
+		return;
+	this.passwordHash = await bcrypt.hash(
+		this.passwordHash,
+		AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS,
+	);
 	this.lastPasswordChangedAt = new Date();
 });
 

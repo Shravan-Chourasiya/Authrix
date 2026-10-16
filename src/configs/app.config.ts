@@ -25,6 +25,7 @@ export const config: Config = {
 	ALLOWED_ORIGINS: getEnvVarArr("ALLOWED_ORIGINS"),
 	CLOUDINARY_URL: getEnvVar("CLOUDINARY_URL"),
 	RAZORPAY_KEY_ID: getEnvVar("RAZORPAY_KEY_ID"),
-	RAZORPAY_KEY_SECRET: getEnvVar("RAZORPAY_KEY_SECRET")
-	
+	RAZORPAY_KEY_SECRET: getEnvVar("RAZORPAY_KEY_SECRET"),
+	TOTP_ENC_KEY: getEnvVar("TOTP_ENC_KEY"),
+	APP_NAME: process.env.APP_NAME || "Authrix",
 };

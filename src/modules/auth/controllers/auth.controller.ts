@@ -8,10 +8,16 @@ import {
 	AUTH_OTP_PURPOSES,
 	OTP_PREFIX,
 	generateTOTPSecret,
-	verifyTOTP,
 	RequestWithUser,
 	issueTokensAndCreateSession,
 	hashPassword,
+	encryptSecret,
+	decryptSecret,
+	verifyTOTPWithStep,
+	generateBackupCodes,
+	findBackupCodeIndex,
+	hashBackupCode,
+	isSecretEncrypted,
 } from "../utils/authcontroller.utils.js";
 import { generateCsrfToken } from "../../../middlewares/csrf.middleware.js";
 import { logger } from "../../../utils/logger.utils.js";
@@ -30,8 +36,9 @@ import type {
 	phoneVerificationSchema,
 	profileUpdateSchema,
 	emailSchema,
-	twoFAVerifySchema,
-	totpSchema,
+	twoFALoginVerifySchema,
+	disable2FASchema,
+	regenerateBackupCodesSchema,
 	forgotPasswordResetSchema,
 } from "../../../libs/zod/auth.zodschema.js";
 import { otpService } from "../../../services/redisotp.service.js";
@@ -233,10 +240,23 @@ export async function loginController(
 
 		const devId = req.cookies.devid ?? uuidv4();
 		if (isUser.is2FAEnabled) {
+			// AUTH-M2a: single-use temp token — store jti in Redis so the
+			// verify endpoint can enforce one-time use.
+			const tempJti = crypto.randomBytes(16).toString("hex");
 			const tempToken = jwt.sign(
 				{ id: isUser._id, type: "temp" },
 				config.TEMP_TOKEN_JWT_SECRET,
-				{ expiresIn: "10m" },
+				{
+					expiresIn: "10m",
+					jwtid: tempJti,
+					issuer: "authrix",
+					audience: "authrix-2fa",
+				},
+			);
+			await redisClient.setex(
+				`2fa:temp:${tempJti}`,
+				600,
+				isUser._id.toString(),
 			);
 			res.cookie("devid", devId, {
 				httpOnly: true,
@@ -1040,6 +1060,8 @@ export const enable2FAController = async (
 			return res
 				.status(404)
 				.json(standardResponse(false, "User Not Found", null));
+		if (user.is2FAEnabled)
+			return res.status(409).json({ message: "2FA is already enabled." });
 		const twoFaQrData = await generateTOTPSecret(user.email);
 		if (!twoFaQrData)
 			return res
@@ -1050,7 +1072,8 @@ export const enable2FAController = async (
 						"Failed To generate qr! please try again later.",
 					),
 				);
-		user.pending2FASecret = twoFaQrData.base32;
+		// AUTH-M2f: encrypt the TOTP secret at rest (AES-256-GCM).
+		user.pending2FASecret = encryptSecret(twoFaQrData.base32);
 		await user.save();
 		return res.status(201).json(
 			standardResponse(true, "Successfully created qr code for 2FA.", {
@@ -1076,35 +1099,161 @@ export const verify2FAController = async (
 		const decodedTempToken = jwt.verify(
 			tempToken,
 			config.TEMP_TOKEN_JWT_SECRET,
-			{ algorithms: ["HS256"] },
+			{
+				algorithms: ["HS256"],
+				issuer: "authrix",
+				audience: "authrix-2fa",
+			},
 		) as JwtPayload;
 		if (!decodedTempToken || decodedTempToken.type !== "temp")
 			return res.status(400).json({ message: "Invalid Temporary Token !" });
+
+		// AUTH-M2a: reject temp tokens whose jti is not in Redis (single-use).
+		const tempJti = decodedTempToken.jti;
+		if (!tempJti)
+			return res.status(400).json({ message: "Invalid Temporary Token !" });
+		const storedId = await redisClient.get(`2fa:temp:${tempJti}`);
+		if (!storedId)
+			return res
+				.status(401)
+				.json({ message: "2FA session expired. Please login again." });
+
 		const id = decodedTempToken.id;
-		if (!id)
+		if (!id || storedId !== String(id))
+			return res
+				.status(401)
+				.json({ message: "2FA session expired. Please login again." });
+
+		const { token, backupCode } = req.body as z.infer<
+			typeof twoFALoginVerifySchema
+		>;
+		if (!token && !backupCode)
 			return res
 				.status(400)
-				.json(standardResponse(false, "User ID not found in request", null));
-		const { token } = (req as any).body;
-		if (!token)
-			return res
-				.status(400)
-				.json(standardResponse(false, "Missing required Fields", null));
-		const user = await userModel.findById(id).select("+twoFASecret");
+				.json(
+					standardResponse(
+						false,
+						"Either a TOTP token or a backup code is required",
+						null,
+					),
+				);
+
+		const user = await userModel
+			.findById(id)
+			.select("+twoFASecret +twoFALastStep +backupCodes");
 		if (!user)
 			return res
 				.status(404)
 				.json(standardResponse(false, "User Not found", null));
 		if (!user.is2FAEnabled || !user.twoFASecret)
 			return res.status(400).json({ message: "2FA not enabled" });
-		const isValid = verifyTOTP(user.twoFASecret, token);
-		if (!isValid)
-			return res.status(401).json({ message: "Invalid or expired token" });
+
+		// AUTH-M2f: decrypt the secret for verification.  If it's still
+		// plaintext (legacy), re-encrypt and persist after this block.
+		const secret = decryptSecret(user.twoFASecret);
+		const needsReEncryption = !isSecretEncrypted(user.twoFASecret);
+
 		const deviceId = req.cookies.devid;
 		if (!deviceId)
 			return res
 				.status(400)
 				.json(standardResponse(false, "Device ID not found in request", null));
+
+		// ── Backup code path (AUTH-M2d) ────────────────────────────────────
+		if (backupCode) {
+			const idx = findBackupCodeIndex(backupCode, user.backupCodes);
+			if (idx === -1) {
+				// Track failed attempt — delete temp token after 5 failures.
+				const attemptsKey = `2fa:attempts:${tempJti}`;
+				const attempts = await redisClient.incr(attemptsKey);
+				await redisClient.expire(attemptsKey, 600);
+				if (attempts >= 5) {
+					await redisClient.del(`2fa:temp:${tempJti}`);
+					return res
+						.status(403)
+						.json({ message: "Too many failed attempts. Please login again." });
+				}
+				return res.status(401).json({ message: "Invalid backup code." });
+			}
+			const backupCodeHash = hashBackupCode(backupCode);
+			const update = await userModel.updateOne(
+				{
+					_id: user._id,
+					is2FAEnabled: true,
+					backupCodes: {
+						$elemMatch: { hash: backupCodeHash, used: false },
+					},
+				},
+				{
+					$set: {
+						"backupCodes.$.used": true,
+						...(needsReEncryption
+							? { twoFASecret: encryptSecret(secret) }
+							: {}),
+					},
+				},
+			);
+			if (update.modifiedCount !== 1)
+				return res.status(401).json({ message: "Invalid backup code." });
+			await redisClient.del(`2fa:temp:${tempJti}`);
+			return issueTokensAndCreateSession(
+				req,
+				res,
+				next,
+				sessionModel,
+				user,
+				deviceId,
+			);
+		}
+
+		// ── TOTP path (AUTH-M2b: replay protection) ─────────────────────────
+		if (!token)
+			return res.status(400).json({ message: "TOTP token is required." });
+		const totpResult = verifyTOTPWithStep(secret, token);
+		if (!totpResult.valid || totpResult.step === undefined) {
+			const attemptsKey = `2fa:attempts:${tempJti}`;
+			const attempts = await redisClient.incr(attemptsKey);
+			await redisClient.expire(attemptsKey, 600);
+			if (attempts >= 5) {
+				await redisClient.del(`2fa:temp:${tempJti}`);
+				return res
+					.status(403)
+					.json({ message: "Too many failed attempts. Please login again." });
+			}
+			return res.status(401).json({ message: "Invalid or expired token" });
+		}
+		// Reject replay: code's time step must be strictly greater than the
+		// last accepted step.
+		const step = totpResult.step;
+		if (step <= (user.twoFALastStep ?? 0)) {
+			return res
+				.status(401)
+				.json({ message: "Code already used. Please wait for a new code." });
+		}
+		const update = await userModel.updateOne(
+			{
+				_id: user._id,
+				is2FAEnabled: true,
+				$or: [
+					{ twoFALastStep: { $lt: step } },
+					{ twoFALastStep: { $exists: false } },
+				],
+			},
+			{
+				$set: {
+					twoFALastStep: step,
+					...(needsReEncryption
+						? { twoFASecret: encryptSecret(secret) }
+						: {}),
+				},
+			},
+		);
+		if (update.modifiedCount !== 1)
+			return res
+				.status(401)
+				.json({ message: "Code already used. Please wait for a new code." });
+		// AUTH-M2a: single-use — delete the jti from Redis.
+		await redisClient.del(`2fa:temp:${tempJti}`);
 		return issueTokensAndCreateSession(
 			req,
 			res,
@@ -1118,6 +1267,70 @@ export const verify2FAController = async (
 	}
 };
 
+export async function regenerate2FABackupCodesController(
+	req: RequestWithUser,
+	res: Response,
+	next: NextFunction,
+	userModel: UserStaticMethods,
+) {
+	try {
+		const id = req.userID;
+		if (!id)
+			return res
+				.status(400)
+				.json(standardResponse(false, "User ID not found in request", null));
+		const { password, token } = req.body as z.infer<
+			typeof regenerateBackupCodesSchema
+		>;
+		const user = await userModel
+			.findById(id)
+			.select("+passwordHash +twoFASecret +twoFALastStep");
+		if (!user)
+			return res
+				.status(404)
+				.json(standardResponse(false, "User Not found", null));
+		if (!user.is2FAEnabled || !user.twoFASecret)
+			return res.status(400).json({ message: "2FA not enabled" });
+		if (!(await bcrypt.compare(password, user.passwordHash)))
+			return res.status(401).json({ message: "Invalid password" });
+
+		const secret = decryptSecret(user.twoFASecret);
+		const totpResult = verifyTOTPWithStep(secret, token);
+		if (!totpResult.valid || totpResult.step === undefined)
+			return res.status(401).json({ message: "Invalid or expired token" });
+
+		const { codes, hashes } = generateBackupCodes();
+		const update = await userModel.updateOne(
+			{
+				_id: user._id,
+				is2FAEnabled: true,
+				$or: [
+					{ twoFALastStep: { $lt: totpResult.step } },
+					{ twoFALastStep: { $exists: false } },
+				],
+			},
+			{
+				$set: {
+					twoFALastStep: totpResult.step,
+					backupCodes: hashes.map((hash) => ({ hash, used: false })),
+					...(!isSecretEncrypted(user.twoFASecret)
+						? { twoFASecret: encryptSecret(secret) }
+						: {}),
+				},
+			},
+		);
+		if (update.modifiedCount !== 1)
+			return res
+				.status(401)
+				.json({ message: "Code already used. Please wait for a new code." });
+		return res.status(200).json(
+			standardResponse(true, "Backup codes regenerated.", { backupCodes: codes }),
+		);
+	} catch (error: unknown) {
+		next(error);
+	}
+}
+
 export async function disable2FAController(
 	req: RequestWithUser,
 	res: Response,
@@ -1130,25 +1343,58 @@ export async function disable2FAController(
 			return res
 				.status(400)
 				.json(standardResponse(false, "User ID not found in request", null));
-		const { token } = (req as any).body;
-		if (!token)
+		// AUTH-M2e: disabling 2FA requires both password and a valid TOTP.
+		const { password, token } = req.body as z.infer<
+			typeof disable2FASchema
+		>;
+		if (!password || !token)
 			return res
 				.status(400)
-				.json(standardResponse(false, "Missing required Fields", null));
-		const user = await userModel.findById(id).select("+twoFASecret");
+				.json(
+					standardResponse(false, "Password and TOTP token are required", null),
+				);
+		const user = await userModel
+			.findById(id)
+			.select("+passwordHash +twoFASecret +twoFALastStep");
 		if (!user)
 			return res
 				.status(404)
 				.json(standardResponse(false, "User Not found", null));
 		if (!user.is2FAEnabled || !user.twoFASecret)
 			return res.status(400).json({ message: "2FA not enabled" });
-		const isValid = verifyTOTP(user.twoFASecret, token);
-		if (!isValid)
+		// Verify password first.
+		const isPasswordCorrect = await bcrypt.compare(password, user.passwordHash);
+		if (!isPasswordCorrect)
+			return res.status(401).json({ message: "Invalid password" });
+		// AUTH-M2f: decrypt and verify the TOTP code.
+		const secret = decryptSecret(user.twoFASecret);
+		const totpResult = verifyTOTPWithStep(secret, token);
+		if (!totpResult.valid || totpResult.step === undefined)
 			return res.status(401).json({ message: "Invalid or expired token" });
-		user.twoFASecret = "";
-		user.is2FAEnabled = false;
-		user.twoFA_Options = ["none"];
-		await user.save();
+		const update = await userModel.updateOne(
+			{
+				_id: user._id,
+				is2FAEnabled: true,
+				$or: [
+					{ twoFALastStep: { $lt: totpResult.step } },
+					{ twoFALastStep: { $exists: false } },
+				],
+			},
+			{
+				$set: {
+					twoFASecret: "",
+					is2FAEnabled: false,
+					twoFA_Options: ["none"],
+					twoFALastStep: totpResult.step,
+					backupCodes: [],
+				},
+				$unset: { pending2FASecret: 1 },
+			},
+		);
+		if (update.modifiedCount !== 1)
+			return res
+				.status(401)
+				.json({ message: "Code already used. Please wait for a new code." });
 		return res
 			.status(200)
 			.json(standardResponse(true, "2FA Disabled Successfully!"));
@@ -1189,19 +1435,42 @@ export const confirm2FAController = async (
 			return res
 				.status(400)
 				.json(standardResponse(false, "No pending 2FA setup found."));
-		const isValid = verifyTOTP(user.pending2FASecret, token);
-		if (!isValid)
+		// AUTH-M2f: decrypt the pending secret for verification.
+		const plainSecret = decryptSecret(user.pending2FASecret);
+		const totpResult = verifyTOTPWithStep(plainSecret, token);
+		if (!totpResult.valid || totpResult.step === undefined)
 			return res
 				.status(401)
 				.json(standardResponse(false, "Invalid code. Try again."));
-		user.twoFASecret = user.pending2FASecret;
-		user.pending2FASecret = null;
-		user.is2FAEnabled = true;
-		user.twoFA_Options = ["authenticator"];
-		await user.save();
-		return res
-			.status(200)
-			.json(standardResponse(true, "2FA enabled successfully."));
+		// AUTH-M2d: generate 10 one-time backup codes.  Only hashes are
+		// stored; the plaintext codes are returned once to the user.
+		const { codes, hashes } = generateBackupCodes();
+		const update = await userModel.updateOne(
+			{
+				_id: user._id,
+				is2FAEnabled: false,
+				pending2FASecret: user.pending2FASecret,
+			},
+			{
+				$set: {
+					twoFASecret: encryptSecret(plainSecret),
+					pending2FASecret: null,
+					is2FAEnabled: true,
+					twoFA_Options: ["authenticator"],
+					twoFALastStep: totpResult.step,
+					backupCodes: hashes.map((hash) => ({ hash, used: false })),
+				},
+			},
+		);
+		if (update.modifiedCount !== 1)
+			return res
+				.status(409)
+				.json(standardResponse(false, "2FA setup has already been completed."));
+		return res.status(200).json(
+			standardResponse(true, "2FA enabled successfully.", {
+				backupCodes: codes,
+			}),
+		);
 	} catch (error: unknown) {
 		next(error);
 	}
