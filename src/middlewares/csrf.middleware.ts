@@ -25,9 +25,11 @@ export function createCsrfMiddleware(sessionModel: SessionStaticMethods) {
 		if (!MUTATING_METHODS.has(req.method)) return next();
 
 		const tokenFromHeader = req.headers["x-csrf-token"];
-		const hasSessionCookie = Boolean(req.cookies?.acToken);
+		// AUTH-M1: require CSRF header whenever ANY auth cookie is present,
+		// not just when acToken is present (covers rfToken-only state).
+		const hasAuthCookie = Boolean(req.cookies?.acToken || req.cookies?.rfToken);
 
-		if (!req.sessionId && hasSessionCookie) {
+		if (!req.sessionId && hasAuthCookie) {
 			try {
 				const decoded = jwt.verify(
 					req.cookies.acToken,

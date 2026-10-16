@@ -1,6 +1,11 @@
 import speakeasy from "speakeasy";
 import qrcode from "qrcode";
-import { AUTH_OTP_PURPOSES, APP_REDIS_PREFIXES } from "../../../constants.js";
+import bcrypt from "bcryptjs";
+import {
+	AUTH_OTP_PURPOSES,
+	APP_REDIS_PREFIXES,
+	AUTH_CONSTANTS,
+} from "../../../constants.js";
 import { config } from "../../../configs/app.config.js";
 import { sendVerificationEmail } from "../../../services/nodemailer.service.js";
 import { otpService } from "../../../services/redisotp.service.js";
@@ -16,7 +21,10 @@ import { generateCsrfToken } from "../../../middlewares/csrf.middleware.js";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { v4 as uuidv4 } from "uuid";
-import { sendCsrfResponse, standardResponse } from "../../../utils/apiResponse.utils.js";
+import {
+	sendCsrfResponse,
+	standardResponse,
+} from "../../../utils/apiResponse.utils.js";
 
 export const OTP_PREFIX = APP_REDIS_PREFIXES.OTP_STORAGE;
 export { AUTH_OTP_PURPOSES };
@@ -30,6 +38,26 @@ export type RequestWithUser = Request & {
 /** SHA-256 hex of a string — used for jti hashing */
 export function sha256(value: string): string {
 	return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+// ── Password hashing helpers (AUTH-M4) ────────────────────────────────────────
+// Controllers MUST call hashPassword() explicitly before assigning to
+// passwordHash. The user-schema pre-save hook is kept only as a safety net.
+/**
+ * Hash a plaintext password with bcrypt at the configured salt rounds.
+ */
+export async function hashPassword(plainPassword: string): Promise<string> {
+	return bcrypt.hash(plainPassword, AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS);
+}
+
+/**
+ * Compare a plaintext password against a bcrypt hash.
+ */
+export async function verifyPassword(
+	plainPassword: string,
+	passwordHash: string,
+): Promise<boolean> {
+	return bcrypt.compare(plainPassword, passwordHash);
 }
 
 export async function sendAndStoreOTP(
@@ -138,8 +166,8 @@ export const issueTokensAndCreateSession = async (
 
 		if (existingSession) {
 			const tokenFamily = crypto.randomBytes(16).toString("hex");
-			const jti          = crypto.randomBytes(32).toString("hex");
-			const csrfToken    = generateCsrfToken();
+			const jti = crypto.randomBytes(32).toString("hex");
+			const csrfToken = generateCsrfToken();
 
 			const refreshToken = jwt.sign(
 				{ id: isUser._id, tokenFamily, deviceId, type: "refresh" },
@@ -147,7 +175,11 @@ export const issueTokensAndCreateSession = async (
 				{ expiresIn: "7d", jwtid: jti, issuer: ISS, audience: AUD },
 			);
 			const accessToken = jwt.sign(
-				{ id: isUser._id, sessionId: existingSession._id.toString(), type: "access" },
+				{
+					id: isUser._id,
+					sessionId: existingSession._id.toString(),
+					type: "access",
+				},
 				config.ACCESS_TOKEN_JWT_SECRET,
 				{ expiresIn: "10m", issuer: ISS, audience: AUD },
 			);
@@ -162,24 +194,50 @@ export const issueTokensAndCreateSession = async (
 				refreshTokenExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
 			});
 
-			res.cookie("rfToken", refreshToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 604800000 });
-			res.cookie("acToken", accessToken,  { httpOnly: true, secure: true, sameSite: "none", maxAge: 600000 });
+			// AUTH-H3: reset failed-login counter + lock on EVERY successful
+			// login, including the existing-session (returning device) branch.
+			await isUser.resetFailedLogin();
+
+			res.cookie("rfToken", refreshToken, {
+				httpOnly: true,
+				secure: true,
+				sameSite: "none",
+				maxAge: 604800000,
+			});
+			res.cookie("acToken", accessToken, {
+				httpOnly: true,
+				secure: true,
+				sameSite: "none",
+				maxAge: 600000,
+			});
 			return sendCsrfResponse(req, res, csrfToken, 200, {
 				success: true,
 				message: "User Logged in successfully!",
-				data: { username: isUser.username, profile: isUser.profile, status: isUser.status, role: isUser.role },
+				data: {
+					username: isUser.username,
+					profile: isUser.profile,
+					status: isUser.status,
+					role: isUser.role,
+				},
 			});
 		} else {
-			const newDeviceId  = uuidv4();
-			const tokenFamily  = crypto.randomBytes(16).toString("hex");
-			const jti          = crypto.randomBytes(32).toString("hex");
+			const newDeviceId = uuidv4();
+			const tokenFamily = crypto.randomBytes(16).toString("hex");
+			const jti = crypto.randomBytes(32).toString("hex");
 
 			const activeSessionCount = await sessionModel.countDocuments({
 				userId: isUser._id.toString(),
 				isRevoked: false,
 			});
 			if (activeSessionCount >= 5) {
-				return res.status(403).json(standardResponse(false, "Maximum active sessions reached. Please log out from another device."));
+				return res
+					.status(403)
+					.json(
+						standardResponse(
+							false,
+							"Maximum active sessions reached. Please log out from another device.",
+						),
+					);
 			}
 
 			const refreshToken = jwt.sign(
@@ -189,31 +247,39 @@ export const issueTokensAndCreateSession = async (
 			);
 
 			const csrfToken = generateCsrfToken();
-			const newSession = await sessionModel.create([{
-				userId: isUser._id.toString(),
-				deviceId: newDeviceId,
-				userAgent: req.headers["user-agent"] || "unknown",
-				ipAddress: req.ip || "unknown",
-				ipCountry: req.headers["cf-ipcountry"]?.toString() || "unknown",
-				ipRegion:  req.headers["cf-ipregion"]?.toString()  || "unknown",
-				ipCity:    req.headers["cf-ipcity"]?.toString()    || "unknown",
-				tokenFamily,
-				refreshJtiHash: sha256(jti),
-				refreshTokenHash: "", // legacy field — unused for new sessions
-				csrfToken,
-				isRevoked: false,
-				sessionDevices: [newDeviceId],
-				status: "active",
-				lastActivityAt: new Date(),
-				refreshTokenExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-			}]);
+			const newSession = await sessionModel.create([
+				{
+					userId: isUser._id.toString(),
+					deviceId: newDeviceId,
+					userAgent: req.headers["user-agent"] || "unknown",
+					ipAddress: req.ip || "unknown",
+					ipCountry: req.headers["cf-ipcountry"]?.toString() || "unknown",
+					ipRegion: req.headers["cf-ipregion"]?.toString() || "unknown",
+					ipCity: req.headers["cf-ipcity"]?.toString() || "unknown",
+					tokenFamily,
+					refreshJtiHash: sha256(jti),
+					refreshTokenHash: "", // legacy field — unused for new sessions
+					csrfToken,
+					isRevoked: false,
+					sessionDevices: [newDeviceId],
+					status: "active",
+					lastActivityAt: new Date(),
+					refreshTokenExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+				},
+			]);
 
 			if (!newSession) {
-				return res.status(503).json({ message: "Failed to create session. Please try again later." });
+				return res.status(503).json({
+					message: "Failed to create session. Please try again later.",
+				});
 			}
 
 			const accessToken = jwt.sign(
-				{ id: isUser._id, sessionId: newSession[0]?._id?.toString(), type: "access" },
+				{
+					id: isUser._id,
+					sessionId: newSession[0]?._id?.toString(),
+					type: "access",
+				},
 				config.ACCESS_TOKEN_JWT_SECRET,
 				{ expiresIn: "10m", issuer: ISS, audience: AUD },
 			);
@@ -221,17 +287,41 @@ export const issueTokensAndCreateSession = async (
 			isUser.activeSessions += 1;
 			isUser.sessionDevices.push(newDeviceId);
 			await isUser.resetFailedLogin();
-			await isUser.updateLoginActivity(req.ip as string, req.headers["user-agent"] || "unknown");
+			await isUser.updateLoginActivity(
+				req.ip as string,
+				req.headers["user-agent"] || "unknown",
+			);
 			await isUser.save();
 
 			res.clearCookie("devid");
 			res.clearCookie("tempToken");
-			res.cookie("rfToken", refreshToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 604800000 });
-			res.cookie("acToken", accessToken,  { httpOnly: true, secure: true, sameSite: "none", maxAge: 600000 });
-			res.cookie("devid",   newDeviceId,   { httpOnly: true, secure: true, sameSite: "none", maxAge: 604800000 * 4 });
+			res.cookie("rfToken", refreshToken, {
+				httpOnly: true,
+				secure: true,
+				sameSite: "none",
+				maxAge: 604800000,
+			});
+			res.cookie("acToken", accessToken, {
+				httpOnly: true,
+				secure: true,
+				sameSite: "none",
+				maxAge: 600000,
+			});
+			res.cookie("devid", newDeviceId, {
+				httpOnly: true,
+				secure: true,
+				sameSite: "none",
+				maxAge: 604800000 * 4,
+			});
 			return sendCsrfResponse(req, res, csrfToken, 200, {
 				...standardResponse(true, "User Logged in successfully!", null),
-				data: { username: isUser.username, email: isUser.email, status: isUser.status, role: isUser.role, avatarUrl: isUser.profile?.avatarUrl },
+				data: {
+					username: isUser.username,
+					email: isUser.email,
+					status: isUser.status,
+					role: isUser.role,
+					avatarUrl: isUser.profile?.avatarUrl,
+				},
 			});
 		}
 	} catch (err: unknown) {

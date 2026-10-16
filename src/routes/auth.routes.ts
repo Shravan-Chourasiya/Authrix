@@ -21,6 +21,7 @@ import {
 } from "../libs/zod/auth.zodschema.js";
 import {
 	authRateLimiter,
+	authIpRateLimiter,
 	otpGenerationLimiter,
 	otpVerificationLimiter,
 	profileUpdateLimiter,
@@ -55,6 +56,7 @@ export function createAuthRouter({
 
 	router.post(
 		"/register",
+		authIpRateLimiter,
 		authRateLimiter,
 		ZodValidatorMiddleware(registerSchema),
 		(req, res, next) =>
@@ -63,6 +65,7 @@ export function createAuthRouter({
 
 	router.post(
 		"/login",
+		authIpRateLimiter,
 		authRateLimiter,
 		ZodValidatorMiddleware(loginDeleteRecoverAccSchema),
 		(req, res, next) =>
@@ -111,6 +114,7 @@ export function createAuthRouter({
 
 	router.post(
 		"/password/forgot",
+		authIpRateLimiter,
 		authRateLimiter,
 		ZodValidatorMiddleware(emailSchema),
 		(req, res, next) =>
@@ -119,10 +123,17 @@ export function createAuthRouter({
 
 	router.post(
 		"/password/forgot/reset",
+		authIpRateLimiter,
 		authRateLimiter,
 		ZodValidatorMiddleware(forgotPasswordResetSchema),
 		(req, res, next) =>
-			authControllers.forgotPasswordResetController(req, res, next, userModel, sessionModel),
+			authControllers.forgotPasswordResetController(
+				req,
+				res,
+				next,
+				userModel,
+				sessionModel,
+			),
 	);
 
 	// NOTE: /password/forgot/login has been removed (AUTH-C1).

@@ -1,7 +1,6 @@
-import crypto from "crypto";
-import bcrypt from "bcryptjs";
 import type { Request, NextFunction, Response } from "express";
 import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js";
+import type { SessionStaticMethods } from "../../../types/mongoModels/session.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import {
 	resolveAdminUser,
@@ -10,7 +9,8 @@ import {
 import z from "zod";
 import { userActionSchema } from "../../../libs/zod/siteAdmin.zodschema.js";
 import type { UserRole } from "../../../constants.js";
-import { ROLE_RANK, AUTH_CONSTANTS } from "../../../constants.js";
+import { ROLE_RANK } from "../../../constants.js";
+import { hashPassword } from "../../auth/utils/authcontroller.utils.js";
 
 type RequestWithUser = Request & { userID?: string };
 
@@ -111,6 +111,7 @@ export async function userAction(
 	res: Response,
 	next: NextFunction,
 	userModel: UserStaticMethods,
+	sessionModel: SessionStaticMethods,
 ) {
 	try {
 		const admin = await resolveAdminUser(req, res, userModel);
@@ -164,6 +165,13 @@ export async function userAction(
 				.status(404)
 				.json(standardResponse(false, "User not found", null));
 		}
+
+		// AUTH-H3: revoke all active sessions when an admin suspends, blacklists
+		// or deletes a user so they can't keep using existing tokens.
+		await sessionModel.revokeAllUserSessions(
+			String(userId),
+			`Admin action: ${action}`,
+		);
 
 		return res
 			.status(200)
@@ -251,7 +259,11 @@ export async function modifyUser(
 		}
 
 		const updated = await userModel
-			.findByIdAndUpdate(userId, { $set: updates }, { new: true, runValidators: true })
+			.findByIdAndUpdate(
+				userId,
+				{ $set: updates },
+				{ new: true, runValidators: true },
+			)
 			.select("-passwordHash -lastPassword -twoFASecret");
 		if (!updated) {
 			return res
@@ -286,7 +298,13 @@ export async function createUser(
 		if (!username || !email || !password) {
 			return res
 				.status(400)
-				.json(standardResponse(false, "username, email and password are required", null));
+				.json(
+					standardResponse(
+						false,
+						"username, email and password are required",
+						null,
+					),
+				);
 		}
 
 		const existing = await userModel.findByEmail(email);
@@ -296,10 +314,11 @@ export async function createUser(
 				.json(standardResponse(false, "Email already in use", null));
 		}
 
+		const passwordHash = await hashPassword(password);
 		const user = await userModel.create({
 			username,
 			email,
-			passwordHash: password,
+			passwordHash,
 			role: role ?? "user",
 			status: "active",
 			isVerified: true,
@@ -331,35 +350,43 @@ export async function forcePasswordReset(
 		if (!isAdmin(admin)) {
 			return res
 				.status(403)
-				.json(standardResponse(false, "Only admins can force password resets", null));
+				.json(
+					standardResponse(
+						false,
+						"Only admins can force password resets",
+						null,
+					),
+				);
 		}
 
 		const { userId } = req.params;
 
-		const user = await userModel.findById(userId);
+		const user = await userModel
+			.findById(userId)
+			.select("+passwordHash +lastPassword");
 		if (!user) {
 			return res
 				.status(404)
 				.json(standardResponse(false, "User not found", null));
 		}
 
-		// Hash the temp password explicitly so the DB stores a real bcrypt hash
-		// (passing the raw value through passwordHash would make the pre-save
-		// hook hash it — only when it doesn't already start with "$2" — keeping
-		// the stored value consistent and login-able regardless).
+		// AUTH-M4: hash via the shared hashPassword() util.
 		const tempPassword = req.body.tempPassword;
-		const hashed = await bcrypt.hash(
-			tempPassword,
-			AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS,
-		);
-
-		user.passwordHash = hashed;
+		if (!tempPassword || typeof tempPassword !== "string") {
+			return res
+				.status(400)
+				.json(standardResponse(false, "tempPassword is required", null));
+		}
+		// AUTH-M3: store the previous hash for reuse-checking.
+		user.lastPassword = user.passwordHash;
+		user.passwordHash = await hashPassword(tempPassword);
 		user.lastPasswordChangedAt = new Date();
 		await user.save();
 
-		return res.status(200).json(
-			standardResponse(true, "Password reset successfully", { tempPassword }),
-		);
+		// Never return the password to the client.
+		return res
+			.status(200)
+			.json(standardResponse(true, "Password reset successfully", null));
 	} catch (err) {
 		next(err);
 	}

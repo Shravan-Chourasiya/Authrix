@@ -26,11 +26,17 @@ export const clientUserUtils = {
 		return bcrypt.hash(plainPassword, AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS);
 	},
 
-	async comparePassword(plainPassword: string, passwordHash: string): Promise<boolean> {
+	async comparePassword(
+		plainPassword: string,
+		passwordHash: string,
+	): Promise<boolean> {
 		return bcrypt.compare(plainPassword, passwordHash);
 	},
 
-	async isPasswordReused(plainPassword: string, lastPasswordHash?: string): Promise<boolean> {
+	async isPasswordReused(
+		plainPassword: string,
+		lastPasswordHash?: string,
+	): Promise<boolean> {
 		if (!lastPasswordHash) return false;
 		return bcrypt.compare(plainPassword, lastPasswordHash);
 	},
@@ -48,13 +54,27 @@ export const clientUserUtils = {
 		user.failedLoginAttempts += 1;
 		user.lastFailedLoginAt = new Date();
 
-		if (user.failedLoginAttempts >= AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_PERM_LOCK) {
+		if (
+			user.failedLoginAttempts >=
+			AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_PERM_LOCK
+		) {
 			user.status = "suspended";
-			user.accountLockedUntil = new Date(Date.now() + AUTH_CONSTANTS.PERM_LOCK_DURATION_MS);
-		} else if (user.failedLoginAttempts >= AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_TEMP_LOCK) {
-			user.accountLockedUntil = new Date(Date.now() + AUTH_CONSTANTS.TEMP_LOCK_DURATION_MS);
-		} else if (user.failedLoginAttempts >= AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_LOCK) {
-			user.accountLockedUntil = new Date(Date.now() + AUTH_CONSTANTS.LOCK_DURATION_MS);
+			user.accountLockedUntil = new Date(
+				Date.now() + AUTH_CONSTANTS.PERM_LOCK_DURATION_MS,
+			);
+		} else if (
+			user.failedLoginAttempts >=
+			AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_TEMP_LOCK
+		) {
+			user.accountLockedUntil = new Date(
+				Date.now() + AUTH_CONSTANTS.TEMP_LOCK_DURATION_MS,
+			);
+		} else if (
+			user.failedLoginAttempts >= AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_LOCK
+		) {
+			user.accountLockedUntil = new Date(
+				Date.now() + AUTH_CONSTANTS.LOCK_DURATION_MS,
+			);
 		}
 		// below threshold — increment count only, no lock yet
 		return user;
@@ -76,6 +96,40 @@ export const clientUserUtils = {
 			$set.status = "suspended";
 		}
 		return { $set };
+	},
+
+	// AUTH-H3: lock escalation based on the updated attempt count (after
+	// an atomic $inc).  Returns null when no lock is needed.
+	buildLockEscalationPatch(attempts: number): UpdatePatch | null {
+		if (attempts >= AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_PERM_LOCK) {
+			return {
+				$set: {
+					status: "suspended",
+					accountLockedUntil: new Date(
+						Date.now() + AUTH_CONSTANTS.PERM_LOCK_DURATION_MS,
+					),
+				},
+			};
+		}
+		if (attempts >= AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_TEMP_LOCK) {
+			return {
+				$set: {
+					accountLockedUntil: new Date(
+						Date.now() + AUTH_CONSTANTS.TEMP_LOCK_DURATION_MS,
+					),
+				},
+			};
+		}
+		if (attempts >= AUTH_CONSTANTS.FAILED_LOGIN_THRESHOLD_LOCK) {
+			return {
+				$set: {
+					accountLockedUntil: new Date(
+						Date.now() + AUTH_CONSTANTS.LOCK_DURATION_MS,
+					),
+				},
+			};
+		}
+		return null;
 	},
 
 	// Patch: set to active, bump login activity, clear failed-login/lock state.
@@ -110,7 +164,8 @@ export const clientUserUtils = {
 				deletedAt: new Date(),
 				status: "deleted",
 				scheduledDeletionAt: new Date(
-					Date.now() + AUTH_CONSTANTS.SOFT_DELETE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000,
+					Date.now() +
+						AUTH_CONSTANTS.SOFT_DELETE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000,
 				),
 			},
 		};
@@ -128,7 +183,10 @@ export const clientUserUtils = {
 	},
 
 	// Patch: rotate password, keeping the previous hash for reuse-checking.
-	buildPasswordChangePatch(newHash: string, previousHash?: string): UpdatePatch {
+	buildPasswordChangePatch(
+		newHash: string,
+		previousHash?: string,
+	): UpdatePatch {
 		const $set: Record<string, unknown> = {
 			passwordHash: newHash,
 			lastPasswordChangedAt: new Date(),
@@ -166,7 +224,8 @@ export const clientUserUtils = {
 		user.deletedAt = new Date();
 		user.status = "deleted";
 		user.scheduledDeletionAt = new Date(
-			Date.now() + AUTH_CONSTANTS.SOFT_DELETE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000,
+			Date.now() +
+				AUTH_CONSTANTS.SOFT_DELETE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000,
 		);
 		return user;
 	},

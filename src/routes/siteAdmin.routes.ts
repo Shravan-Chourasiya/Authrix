@@ -63,7 +63,11 @@ export function createSiteAdminRouter({
 	// keep api_admin_events focused on actions (that's what the audit log is for).
 	const adminMetrics = createAdminMetricsMiddleware(adminEventModel);
 	router.use((req, res, next) => {
-		if (req.method !== "GET" && req.method !== "OPTIONS" && req.method !== "HEAD") {
+		if (
+			req.method !== "GET" &&
+			req.method !== "OPTIONS" &&
+			req.method !== "HEAD"
+		) {
 			adminMetrics(req, res, next);
 		} else {
 			next();
@@ -104,7 +108,8 @@ export function createSiteAdminRouter({
 	router.patch(
 		"/users/:userId/status",
 		ZodValidatorMiddleware(userActionSchema),
-		(req, res, next) => usersController.userAction(req, res, next, userModel),
+		(req, res, next) =>
+			usersController.userAction(req, res, next, userModel, sessionModel),
 	);
 
 	router.patch("/users/:userId/restore", (req, res, next) =>

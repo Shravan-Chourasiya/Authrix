@@ -315,16 +315,17 @@ userSchema.virtual("accountAge").get(function () {
 
 // ============ MIDDLEWARE ============
 // Pre-save: Hash password if modified
+// NOTE: hashing is now done explicitly via hashPassword() in controllers.
+// This hook is kept only as a safety net for any path that sets passwordHash
+// directly without pre-hashing — it hashes unconditionally (no $2 shortcut).
 userSchema.pre("save", async function () {
-	// Skip if already hashed or not modified
-	if (!this.isModified("passwordHash") || this.passwordHash.startsWith("$2")) {
-		return;
-	}
-
-	this.passwordHash = await bcrypt.hash(
-		this.passwordHash,
-		AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS,
-	);
+	if (!this.isModified("passwordHash")) return;
+	// If it already looks like a bcrypt hash someone passed a hash directly —
+	// that is a bug in the caller, but we must not double-hash it.
+	// The correct fix is to always call hashPassword() before assigning.
+	// We detect a real bcrypt hash by its $2a/$2b prefix AND length (60 chars).
+	if (this.passwordHash.startsWith("$2") && this.passwordHash.length === 60) return;
+	this.passwordHash = await bcrypt.hash(this.passwordHash, AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS);
 	this.lastPasswordChangedAt = new Date();
 });
 

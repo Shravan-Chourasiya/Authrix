@@ -57,6 +57,8 @@ export type UserType = {
 
 // Combined document type
 export interface UserDocument extends UserType, Document {
+	isLocked: boolean; // virtual: accountLockedUntil > now
+	isActive: boolean; // virtual: status active + verified + not deleted
 	comparePassword(candidatePassword: string): Promise<boolean>;
 	isPasswordReused(newPassword: string): Promise<boolean>;
 	incrementFailedLogin(): Promise<void>;

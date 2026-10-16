@@ -57,23 +57,34 @@ export const apiRateLimiter = rateLimit({
 });
 
 
-// ============ AUTH RATE LIMITER (Login/Register) ============
+// ============ AUTH RATE LIMITER (Login/Register) — email+IP composite ============
 export const authRateLimiter = rateLimit({
-	windowMs: constants.AUTH_RL_TIME_WINDOW_MS, // 10 minutes
-	limit: constants.AUTH_RATE_LIMIT_MAX, // 10 auth attempts per 10 min
+	windowMs: constants.AUTH_RL_TIME_WINDOW_MS,
+	limit: constants.AUTH_RATE_LIMIT_MAX,
 	standardHeaders: "draft-7",
 	legacyHeaders: false,
-	store: new RedisStore({
-		sendCommand,
-		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_AUTH,
-	}),
+	store: new RedisStore({ sendCommand, prefix: APP_REDIS_PREFIXES.RATE_LIMIT_AUTH }),
 	keyGenerator: (req) => {
-		const email = req.body.email?.toLowerCase();
+		// AUTH-M6: composite email+IP key; read body defensively
+		const rawEmail = (req.body as Record<string, unknown>)?.email;
+		const email = typeof rawEmail === "string" ? rawEmail.toLowerCase() : null;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
-		return email ? `email:${hashEmail(email)}` : `ip:${ip}`;
+		return email ? `email:${hashEmail(email)}:ip:${ip}` : `ip:${ip}`;
 	},
 	handler: rateLimitHandler,
-	skipSuccessfulRequests: true, // Only count failed login attempts
+	skipSuccessfulRequests: true,
+});
+
+// ============ PER-IP AUTH RATE LIMITER — catches credential stuffing ============
+export const authIpRateLimiter = rateLimit({
+	windowMs: constants.AUTH_RL_TIME_WINDOW_MS,
+	limit: constants.AUTH_RATE_LIMIT_MAX * 5, // looser per-IP cap
+	standardHeaders: "draft-7",
+	legacyHeaders: false,
+	store: new RedisStore({ sendCommand, prefix: `${APP_REDIS_PREFIXES.RATE_LIMIT_AUTH}:ip` }),
+	keyGenerator: (req) => `ip:${ipKeyGenerator((req.ip as string) || "unknown")}`,
+	handler: rateLimitHandler,
+	skipSuccessfulRequests: true,
 });
 
 // ============ OTP GENERATION RATE LIMITER ============
