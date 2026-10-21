@@ -24,6 +24,7 @@ export interface Config {
 	CLOUDINARY_URL: string;
 	RAZORPAY_KEY_ID: string;
 	RAZORPAY_KEY_SECRET: string;
+	RAZORPAY_WEBHOOK_SECRET: string;
 	TOTP_ENC_KEY: string;
 	APP_NAME: string;
 }
