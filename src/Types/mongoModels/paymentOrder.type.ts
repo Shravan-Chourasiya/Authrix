@@ -7,9 +7,11 @@ export type PaymentOrderType = {
 	userId: string;
 	plan: "Free" | "Basic" | "Pro";
 	durationMonths: number;
-	amountRs: number;
+	amountPaise?: number;
+	amountRs?: number;
 	status: PaymentOrderStatus;
-	paymentId: string | null; // Razorpay pay_xxx, set on Paid
+	paymentId: string | null;
+	paidAt: Date | null;
 	createdAt: Date;
 	updatedAt: Date;
 };

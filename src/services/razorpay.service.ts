@@ -43,6 +43,7 @@ export function verifyRazorpayWebhookSignature(
 	signature: string,
 	webhookSecret: string,
 ): boolean {
+	if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
 	const generated = crypto
 		.createHmac("sha256", webhookSecret)
 		.update(rawBody)
@@ -50,6 +51,6 @@ export function verifyRazorpayWebhookSignature(
 	if (generated.length !== signature.length) return false;
 	return crypto.timingSafeEqual(
 		Buffer.from(generated, "hex"),
-		Buffer.from(signature, "hex"),
+		Buffer.from(signature.toLowerCase(), "hex"),
 	);
 }

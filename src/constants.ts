@@ -68,7 +68,15 @@ export const SUBSCRIPTION_CONSTANTS = {
 /** Add `months` calendar months to `from`, preserving day-of-month clamping. */
 export function addCalendarMonths(from: Date, months: number): Date {
 	const d = new Date(from);
+	const dayOfMonth = d.getDate();
+	d.setDate(1);
 	d.setMonth(d.getMonth() + months);
+	const lastDayOfMonth = new Date(
+		d.getFullYear(),
+		d.getMonth() + 1,
+		0,
+	).getDate();
+	d.setDate(Math.min(dayOfMonth, lastDayOfMonth));
 	return d;
 }
 

@@ -15,13 +15,15 @@ const paymentOrderSchema = new mongoose.Schema(
 		},
 		plan: { type: String, enum: ["Free", "Basic", "Pro"], required: true },
 		durationMonths: { type: Number, required: true },
-		amountRs: { type: Number, required: true },
+		amountPaise: { type: Number, required: false },
+		amountRs: { type: Number, required: false },
 		status: {
 			type: String,
 			enum: ["Created", "Paid", "Failed", "Expired"],
 			default: "Created",
 		},
 		paymentId: { type: String, default: null },
+		paidAt: { type: Date, default: null },
 	},
 	{ timestamps: true },
 );

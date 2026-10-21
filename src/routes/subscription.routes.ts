@@ -25,23 +25,6 @@ export function createSubscriptionRouter({
 	);
 	const router = express.Router();
 
-	// PAY-M2: webhook must receive the raw body so the HMAC over the exact
-	// bytes Razorpay sent can be verified. Mount BEFORE any json() middleware
-	// that would re-serialize the body.
-	router.post(
-		"/webhook",
-		express.raw({ type: "application/json" }),
-		(req, res, next) =>
-			subscriptionControllers.razorpayWebhookHandler(
-				req,
-				res,
-				next,
-				userModel,
-				subscriptionModel,
-				paymentOrderModel,
-			),
-	);
-
 	router.post(
 		"/order",
 		accessTokenHandler,

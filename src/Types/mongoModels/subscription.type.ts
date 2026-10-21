@@ -14,7 +14,7 @@ export type SubscriptionType = {
 	subscriptionDurationMonths: number;
 	autoRenew: boolean;
 	lastSubscribedAt: Date;
-	paymentMethod: "card" | "netbanking" | "wallet" | "upi" | "free" | null;
+	paymentMethod: string | null;
 	paymentStatus: "Completed" | "Failed" | "Pending";
 	razorpayOrderId: string | null;
 	transactionHistory: {
@@ -22,7 +22,7 @@ export type SubscriptionType = {
 		razorpayPaymentId: string;
 		amount: number;
 		date: Date;
-		paymentMethod: "card" | "netbanking" | "wallet" | "upi" | "free";
+		paymentMethod: string;
 		paymentStatus: "Completed" | "Failed" | "Pending";
 	}[];
 	createdAt: Date;

@@ -1084,10 +1084,10 @@ paths:
         '409':
           description: Username already taken
 
-  /api/v1/subscription/create-order:
+  /api/v1/subscription/order:
     post:
       tags: [Subscription]
-      summary: Create or upgrade a subscription order
+      summary: Create a subscription order
       security:
         - accessCookie: []
       requestBody:
@@ -1099,13 +1099,15 @@ paths:
             example:
               subscriptionPlanDetails:
                 planName: Pro
-                price: 999
+                price: 15
                 duration: 12
                 autoRenewStatus: true
       responses:
         '200':
-          description: Order created or subscription updated
-  /api/v1/subscription/verify-payment:
+          description: Razorpay order created; the active subscription is unchanged
+        '400':
+          description: Invalid plan selection or downgrade
+  /api/v1/subscription/order/verify:
     post:
       tags: [Subscription]
       summary: Verify a subscription payment
@@ -1118,33 +1120,57 @@ paths:
             schema:
               $ref: '#/components/schemas/VerifyPaymentRequest'
             example:
-              transactionId: receipt_txn_123
-              razorPayID: pay_123
-              signature: sig_123
-              razorPayData:
-                transactionId: receipt_txn_123
+              razorpayOrderId: order_abcdefghijklmn
+              razorpayPaymentId: pay_abcdefghijklmn
+              razorpaySignature: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       responses:
         '200':
-          description: Payment verified
+          description: Payment verified and subscription activated
+        '400':
+          description: Invalid signature or Razorpay payment details
+        '409':
+          description: Order already processed or does not belong to the caller
+        '502':
+          description: Razorpay payment could not be confirmed
   /api/v1/subscription/webhook:
     post:
       tags: [Subscription]
-      summary: Webhook endpoint for subscription automation
+      summary: Process Razorpay payment webhooks
+      parameters:
+        - in: header
+          name: x-razorpay-signature
+          required: true
+          schema:
+            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [secret]
+              required: [event, payload]
               properties:
-                secret:
+                event:
                   type: string
+                  enum: [payment.captured, payment.failed]
+                payload:
+                  type: object
+                  additionalProperties: true
             example:
-              secret: webhook-secret
+              event: payment.captured
+              payload:
+                payment:
+                  entity:
+                    id: pay_abcdefghijklmn
+                    order_id: order_abcdefghijklmn
+                    amount: 1500
+                    status: captured
+                    method: card
       responses:
         '200':
-          description: Webhook received
+          description: Webhook accepted (including duplicate events)
+        '401':
+          description: Missing or invalid Razorpay signature
 
   /api/v1/api-keys/create/apikey:
     post:
@@ -1433,17 +1459,17 @@ components:
               type: boolean
     VerifyPaymentRequest:
       type: object
-      required: [transactionId, razorPayID, signature, razorPayData]
+      required: [razorpayOrderId, razorpayPaymentId, razorpaySignature]
       properties:
-        transactionId:
+        razorpayOrderId:
           type: string
-        razorPayID:
+          pattern: '^order_[A-Za-z0-9]{14,}$'
+        razorpayPaymentId:
           type: string
-        signature:
+          pattern: '^pay_[A-Za-z0-9]{14,}$'
+        razorpaySignature:
           type: string
-        razorPayData:
-          type: object
-          additionalProperties: true
+          pattern: '^[a-f0-9]{64}$'
     CreateApiKeyRequest:
       type: object
       required: [name, env, scopes, allowedIPs]

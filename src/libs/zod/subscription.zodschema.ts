@@ -15,6 +15,7 @@ export const buySubscriptionSchema = z.object({
 			};
 			const plan = expected[data.planName];
 			if (!plan) return false;
+			if (data.planName === "Free") return plan.price === data.price;
 			return plan.price === data.price && plan.duration === data.duration;
 		},
 		{ message: "Price or duration does not match the selected plan" },

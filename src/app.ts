@@ -35,6 +35,7 @@ import { logger } from "./utils/logger.utils.js";
 import { createDashboardRouter } from "./routes/dashboard.routes.js";
 import { createClientAdminRouter } from "./routes/clientAdmin.routes.js";
 import { createSiteAdminRouter } from "./routes/siteAdmin.routes.js";
+import { razorpayWebhookHandler } from "./modules/auth/controllers/subscription.controller.js";
 
 // =================== Server Initialization ===================
 
@@ -170,7 +171,6 @@ const corsOptions = {
 
 // =================== Server level Middlwares ===================
 
-app.use(express.json());
 app.use(cookieParser());
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(morgan(config.NODE_ENV === "production" ? "combined" : "development"));
@@ -182,6 +182,24 @@ app.use(createMetricsMiddleware(rawEventsClientModel));
 // analytics were blind to brute-force / credential-stuffing attempts. This
 // guard only writes anonymous 401/403, so it never duplicates the other two.
 app.use(createSecurityMetricsMiddleware(securityEventModel));
+
+// Razorpay signs the exact request bytes, so this route must run before
+// express.json() parses the payload.
+app.post(
+	`${BASE_URL}/subscription/webhook`,
+	express.raw({ type: "application/json" }),
+	(req, res, next) =>
+		razorpayWebhookHandler(
+			req,
+			res,
+			next,
+			userModel,
+			subscriptionModel,
+			paymentOrderModel,
+		),
+);
+
+app.use(express.json());
 app.use(createCsrfMiddleware(sessionModel));
 
 // =================== Routes Integration ===================

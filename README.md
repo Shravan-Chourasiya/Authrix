@@ -43,6 +43,7 @@ The server listens on `http://localhost:3000` by default.
 | `npm run build`         | Compile TypeScript (`tsc`)                     |
 | `npm run typecheck`     | Type-check without emitting                    |
 | `npm run lint`          | Run ESLint over `.ts` files                    |
+| `npm test`              | Run Phase 7–9 regression tests                  |
 | `npm run clear`         | Reset the database (`dbresetScript.ts`)        |
 | `npm run seed:admin`    | Seed an admin user                             |
 | `npm run test:metrics`  | Exercise the metrics pipeline                  |
@@ -73,6 +74,10 @@ All routes are prefixed by `/api/v1`. The API is grouped into four tag areas doc
 ### Client end-user sessions
 
 Client end-user login returns a 15-minute bearer access token and a rotating opaque refresh token. Send the tenant API key on every `/api/v1/client/auth` request; send `Authorization: Bearer <accessToken>` for account changes and logout. The client access-token signing key is separate from dashboard JWT secrets and must be configured as `CLIENT_JWT_SECRET`. Refresh tokens are returned in JSON and are not set as cookies.
+
+### Subscription payments
+
+Create paid orders with `POST /api/v1/subscription/order` and verify them with `POST /api/v1/subscription/order/verify`. Creating an order does not change the active subscription; it is applied only after Razorpay confirms the payment. Subscription and user updates are committed with the payment-order gate in a MongoDB transaction, so the deployment must use a replica set. Configure Razorpay's webhook URL as `/api/v1/subscription/webhook` and set the separate `RAZORPAY_WEBHOOK_SECRET` in `.env` to the webhook secret configured in Razorpay.
 
 For the full endpoint list — paths, parameters, request/response bodies — see [`openapi.yaml`](./openapi.yaml).
 

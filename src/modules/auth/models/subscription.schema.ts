@@ -47,7 +47,6 @@ const subscriptionSchema = new mongoose.Schema(
 		},
 		paymentMethod: {
 			type: String,
-			enum: ["card", "netbanking", "wallet", "upi", "free"],
 			required: false,
 		},
 		autoRenew: {
@@ -68,7 +67,6 @@ const subscriptionSchema = new mongoose.Schema(
 					date: { type: Date, required: true },
 					paymentMethod: {
 						type: String,
-						enum: ["card", "netbanking", "wallet", "upi", "free"],
 					},
 					paymentStatus: {
 						type: String,

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import type { ClientSession } from "mongoose";
 import * as z from "zod";
 import type { buySubscriptionSchema } from "../../../libs/zod/subscription.zodschema.js";
 import { config } from "../../../configs/app.config.js";
@@ -14,7 +15,6 @@ import {
 	addCalendarMonths,
 } from "../../../constants.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
-import { Model } from "mongoose";
 import type {
 	SubscriptionDocument,
 	SubscriptionStaticMethods,
@@ -32,6 +32,27 @@ import type { RequestWithUser } from "../utils/authcontroller.utils.js";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
+function getOrderAmountPaise(
+	order: Pick<PaymentOrderDocument, "amountPaise" | "amountRs">,
+): number | null {
+	if (
+		typeof order.amountPaise === "number" &&
+		Number.isSafeInteger(order.amountPaise) &&
+		order.amountPaise >= 0
+	) {
+		return order.amountPaise;
+	}
+	if (
+		typeof order.amountRs === "number" &&
+		Number.isFinite(order.amountRs) &&
+		order.amountRs >= 0
+	) {
+		// Created orders from the earlier schema stored the amount in rupees.
+		return Math.round(order.amountRs * 100);
+	}
+	return null;
+}
+
 /** Apply a verified payment to the subscription and user records. */
 async function applySubscription(
 	userId: string,
@@ -41,8 +62,9 @@ async function applySubscription(
 	razorpayOrderId: string,
 	razorpayPaymentId: string,
 	paymentMethod: string,
-	userModel: Model<UserDocument, UserStaticMethods>,
-	subscriptionModel: Model<SubscriptionDocument, SubscriptionStaticMethods>,
+	userModel: UserStaticMethods,
+	subscriptionModel: SubscriptionStaticMethods,
+	session: ClientSession,
 ): Promise<void> {
 	const endDate = addCalendarMonths(new Date(), durationMonths);
 	const txEntry = {
@@ -54,53 +76,149 @@ async function applySubscription(
 		paymentStatus: "Completed" as const,
 	};
 
-	const existing = await subscriptionModel.findOne({ userId });
+	const existing = await subscriptionModel
+		.findOne({ userId })
+		.session(session);
 	if (existing) {
-		await existing.updateOne({
-			$set: {
-				subscriptionType: plan,
-				subscriptionStatus: "Active",
-				subscriptionEndDate: endDate,
-				subscriptionAmount: amountRs,
-				subscriptionDurationMonths: durationMonths,
-				paymentStatus: "Completed",
-				paymentMethod,
-				lastSubscribedAt: new Date(),
-				razorpayOrderId,
+		await existing.updateOne(
+			{
+				$set: {
+					subscriptionType: plan,
+					subscriptionStatus: "Active",
+					subscriptionEndDate: endDate,
+					subscriptionAmount: amountRs,
+					subscriptionDurationMonths: durationMonths,
+					paymentStatus: "Completed",
+					paymentMethod,
+					lastSubscribedAt: new Date(),
+					razorpayOrderId,
+				},
+				$push: { transactionHistory: txEntry },
 			},
-			$push: { transactionHistory: txEntry },
-		});
+			{ session },
+		);
 	} else {
-		await subscriptionModel.create({
-			userId,
-			subscriptionType: plan,
-			subscriptionStatus: "Active",
-			subscriptionEndDate: endDate,
-			subscriptionAmount: amountRs,
-			subscriptionDurationMonths: durationMonths,
-			autoRenew: false,
-			paymentStatus: "Completed",
-			paymentMethod,
-			lastSubscribedAt: new Date(),
-			razorpayOrderId,
-			transactionHistory: [txEntry],
-		});
+		await subscriptionModel.create(
+			[
+				{
+					userId,
+					subscriptionType: plan,
+					subscriptionStatus: "Active",
+					subscriptionEndDate: endDate,
+					subscriptionAmount: amountRs,
+					subscriptionDurationMonths: durationMonths,
+					autoRenew: false,
+					paymentStatus: "Completed",
+					paymentMethod,
+					lastSubscribedAt: new Date(),
+					razorpayOrderId,
+					transactionHistory: [txEntry],
+				},
+			],
+			{ session },
+		);
 	}
 
-	await userModel.findByIdAndUpdate(userId, {
-		subscriptionType: plan,
-		subscriptionExpiryDate: endDate,
-	});
+	await userModel.findByIdAndUpdate(
+		userId,
+		{
+			subscriptionType: plan,
+			subscriptionExpiryDate: endDate,
+		},
+		{ session },
+	);
+}
+
+async function applySubscriptionTransaction(
+	userId: string,
+	plan: "Free" | "Basic" | "Pro",
+	durationMonths: number,
+	amountRs: number,
+	razorpayOrderId: string,
+	razorpayPaymentId: string,
+	paymentMethod: string,
+	userModel: UserStaticMethods,
+	subscriptionModel: SubscriptionStaticMethods,
+): Promise<void> {
+	const session = await subscriptionModel.startSession();
+	try {
+		await session.withTransaction(() =>
+			applySubscription(
+				userId,
+				plan,
+				durationMonths,
+				amountRs,
+				razorpayOrderId,
+				razorpayPaymentId,
+				paymentMethod,
+				userModel,
+				subscriptionModel,
+				session,
+			),
+		);
+	} finally {
+		await session.endSession();
+	}
+}
+
+async function applyVerifiedPayment(
+	input: {
+		orderId: string;
+		userId: string;
+		paymentId: string;
+		plan: "Free" | "Basic" | "Pro";
+		durationMonths: number;
+		amountPaise: number;
+		paymentMethod: string;
+	},
+	userModel: UserStaticMethods,
+	subscriptionModel: SubscriptionStaticMethods,
+	paymentOrderModel: PaymentOrderModel,
+): Promise<PaymentOrderDocument | null> {
+	const session = await paymentOrderModel.startSession();
+	let paidOrder: PaymentOrderDocument | null = null;
+	try {
+		await session.withTransaction(async () => {
+			paidOrder = await paymentOrderModel.findOneAndUpdate(
+				{ orderId: input.orderId, userId: input.userId, status: "Created" },
+				{
+					$set: {
+						status: "Paid",
+						paymentId: input.paymentId,
+						amountPaise: input.amountPaise,
+						paidAt: new Date(),
+					},
+				},
+				{ new: true, session },
+			);
+			if (!paidOrder) return;
+
+			await applySubscription(
+				input.userId,
+				input.plan,
+				input.durationMonths,
+				input.amountPaise / 100,
+				input.orderId,
+				input.paymentId,
+				input.paymentMethod,
+				userModel,
+				subscriptionModel,
+				session,
+			);
+		});
+		return paidOrder;
+	} finally {
+		await session.endSession();
+	}
 }
 
 // ─── free plan ──────────────────────────────────────────────────────────────
 
 const freePlanBuyController = async (
 	userId: string,
-	durationMonths: number,
 	res: Response,
-	userModel: Model<UserDocument, UserStaticMethods>,
-	subscriptionModel: Model<SubscriptionDocument, SubscriptionStaticMethods>,
+	userModel: UserStaticMethods,
+	subscriptionModel: SubscriptionStaticMethods,
 ) => {
 	const existing = await subscriptionModel.findOne({ userId });
 	if (
@@ -116,10 +234,10 @@ const freePlanBuyController = async (
 
 	const freeOrderId = `free_${userId}_${Date.now()}`;
 	// Duration for free plan is always server-decided (12 months)
-	await applySubscription(
+	await applySubscriptionTransaction(
 		userId,
 		"Free",
-		durationMonths,
+		SUBSCRIPTION_PLANS.Free.duration,
 		0,
 		freeOrderId,
 		"",
@@ -142,8 +260,8 @@ export const buySubscriptionController = async (
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	userModel: Model<UserDocument, UserStaticMethods>,
-	subscriptionModel: Model<SubscriptionDocument, SubscriptionStaticMethods>,
+	userModel: UserStaticMethods,
+	subscriptionModel: SubscriptionStaticMethods,
 	paymentOrderModel: PaymentOrderModel,
 ) => {
 	try {
@@ -162,7 +280,6 @@ export const buySubscriptionController = async (
 		if (subscriptionPlanDetails.planName === "Free") {
 			return await freePlanBuyController(
 				userId,
-				subscriptionPlanDetails.duration,
 				res,
 				userModel,
 				subscriptionModel,
@@ -227,7 +344,7 @@ export const buySubscriptionController = async (
 			userId,
 			plan: subscriptionPlanDetails.planName,
 			durationMonths: subscriptionPlanDetails.duration,
-			amountRs: subscriptionPlanDetails.price,
+			amountPaise: expectedPlan.price * 100,
 			status: "Created",
 		});
 
@@ -247,24 +364,36 @@ export const verifySubscriptionPayment = async (
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	userModel: Model<UserDocument, UserStaticMethods>,
-	subscriptionModel: Model<SubscriptionDocument, SubscriptionStaticMethods>,
+	userModel: UserStaticMethods,
+	subscriptionModel: SubscriptionStaticMethods,
 	paymentOrderModel: PaymentOrderModel,
 ) => {
 	try {
-		const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
-
-		if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+		const body: unknown = req.body;
+		if (!body || typeof body !== "object" || Array.isArray(body)) {
 			return res
 				.status(400)
-				.json(standardResponse(false, "Missing required payment verification fields"));
+				.json(
+					standardResponse(
+						false,
+						"Missing required payment verification fields",
+					),
+				);
 		}
+		const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = body as {
+			razorpayOrderId?: unknown;
+			razorpayPaymentId?: unknown;
+			razorpaySignature?: unknown;
+		};
 
 		const ORDER_ID_RE = /^order_[A-Za-z0-9]{14,}$/;
 		const PAYMENT_ID_RE = /^pay_[A-Za-z0-9]{14,}$/;
 		const SIGNATURE_RE = /^[a-f0-9]{64}$/;
 
 		if (
+			typeof razorpayOrderId !== "string" ||
+			typeof razorpayPaymentId !== "string" ||
+			typeof razorpaySignature !== "string" ||
 			!ORDER_ID_RE.test(razorpayOrderId) ||
 			!PAYMENT_ID_RE.test(razorpayPaymentId) ||
 			!SIGNATURE_RE.test(razorpaySignature)
@@ -290,17 +419,13 @@ export const verifySubscriptionPayment = async (
 				.status(400)
 				.json(standardResponse(false, "Invalid payment signature"));
 
-		// PAY-H1 + PAY-H2: atomic gate — only succeeds if status is "Created"
-		// AND the order belongs to the caller (userId match).
-		const order = await paymentOrderModel.findOneAndUpdate(
+		// Check ownership before asking Razorpay for the payment details.
+		const pendingOrder = await paymentOrderModel.findOne(
 			{ orderId: razorpayOrderId, userId, status: "Created" },
-			{ $set: { status: "Paid", paymentId: razorpayPaymentId } },
-			{ new: true },
 		);
-		if (!order) {
-			// Either already consumed (replay) or belongs to another user
+		if (!pendingOrder) {
 			return res
-				.status(400)
+				.status(409)
 				.json(
 					standardResponse(
 						false,
@@ -308,57 +433,70 @@ export const verifySubscriptionPayment = async (
 					),
 				);
 		}
+		const expectedAmountPaise = getOrderAmountPaise(pendingOrder);
+		if (expectedAmountPaise === null) {
+			logger.error("[payments] Pending order has an invalid amount", {
+				orderId: razorpayOrderId,
+			});
+			return res
+				.status(409)
+				.json(standardResponse(false, "Payment order cannot be verified"));
+		}
 
 		// Server-side confirmation: fetch the payment from Razorpay and verify
 		// amount + status + orderId before applying the subscription.
 		let rzpPayment: Record<string, unknown>;
 		try {
-			rzpPayment = (await razorpayInstance.payments.fetch(razorpayPaymentId)) as unknown as Record<string, unknown>;
-		} catch {
-			// Roll back the gate so the user can retry
-			await paymentOrderModel.findOneAndUpdate(
-				{ orderId: razorpayOrderId },
-				{ $set: { status: "Created", paymentId: null } },
-			);
+			rzpPayment = (await razorpayInstance.payments.fetch(
+				razorpayPaymentId,
+			)) as unknown as Record<string, unknown>;
+		} catch (error) {
+			logger.warn("[payments] Razorpay payment lookup failed", {
+				orderId: razorpayOrderId,
+				error,
+			});
 			return res
 				.status(502)
 				.json(standardResponse(false, "Could not confirm payment with Razorpay"));
 		}
 
-		const expectedPaise = order.amountRs * 100;
 		if (
-			rzpPayment["status"] !== "captured" ||
+			(rzpPayment["status"] !== "captured" &&
+				rzpPayment["status"] !== "authorized") ||
 			rzpPayment["order_id"] !== razorpayOrderId ||
-			rzpPayment["amount"] !== expectedPaise
+			rzpPayment["amount"] !== expectedAmountPaise ||
+			typeof rzpPayment["method"] !== "string"
 		) {
-			await paymentOrderModel.findOneAndUpdate(
-				{ orderId: razorpayOrderId },
-				{ $set: { status: "Failed" } },
-			);
 			return res
 				.status(400)
-				.json(standardResponse(false, "Payment not captured or amount mismatch"));
+				.json(standardResponse(false, "Payment details do not match the order"));
 		}
-
-		// PAY-L1: take paymentMethod from the Razorpay payment object
-		const paymentMethod =
-			typeof rzpPayment["method"] === "string" ? rzpPayment["method"] : "upi";
 
 		const user = await userModel.findById(userId);
 		if (!user)
 			return res.status(404).json(standardResponse(false, "User not found"));
 
-		await applySubscription(
-			userId,
-			order.plan,
-			order.durationMonths,
-			order.amountRs,
-			razorpayOrderId,
-			razorpayPaymentId,
-			paymentMethod,
+		// Consume the order and update both subscription records atomically.
+		const paymentMethod = rzpPayment["method"];
+		const order = await applyVerifiedPayment(
+			{
+				orderId: razorpayOrderId,
+				userId,
+				paymentId: razorpayPaymentId,
+				plan: pendingOrder.plan,
+				durationMonths: pendingOrder.durationMonths,
+				amountPaise: expectedAmountPaise,
+				paymentMethod,
+			},
 			userModel,
 			subscriptionModel,
+			paymentOrderModel,
 		);
+		if (!order) {
+			return res
+				.status(409)
+				.json(standardResponse(false, "Payment already processed"));
+		}
 
 		return res.json(standardResponse(true, "Payment verified successfully"));
 	} catch (error) {
@@ -372,12 +510,12 @@ export const razorpayWebhookHandler = async (
 	req: Request,
 	res: Response,
 	next: NextFunction,
-	userModel: Model<UserDocument, UserStaticMethods>,
-	subscriptionModel: Model<SubscriptionDocument, SubscriptionStaticMethods>,
+	userModel: UserStaticMethods,
+	subscriptionModel: SubscriptionStaticMethods,
 	paymentOrderModel: PaymentOrderModel,
 ) => {
 	try {
-		const signature = req.headers["x-razorpay-signature"] as string | undefined;
+		const signature = req.get("x-razorpay-signature");
 		if (!signature)
 			return res
 				.status(401)
@@ -398,14 +536,29 @@ export const razorpayWebhookHandler = async (
 				.status(401)
 				.json(standardResponse(false, "Invalid webhook signature"));
 
-		const event = JSON.parse(rawBody.toString("utf8")) as {
+		let event: {
 			event: string;
-			payload?: {
-				payment?: {
-					entity?: Record<string, unknown>;
+			payload?: { payment?: { entity?: Record<string, unknown> } };
+		};
+		try {
+			event = JSON.parse(rawBody.toString("utf8")) as {
+				event: string;
+				payload?: {
+					payment?: {
+						entity?: Record<string, unknown>;
+					};
 				};
 			};
-		};
+		} catch {
+			return res
+				.status(400)
+				.json(standardResponse(false, "Invalid webhook payload"));
+		}
+		if (!event || typeof event !== "object" || typeof event.event !== "string") {
+			return res
+				.status(400)
+				.json(standardResponse(false, "Invalid webhook payload"));
+		}
 
 		if (event.event === "payment.captured") {
 			const entity = event.payload?.payment?.entity;
@@ -414,44 +567,53 @@ export const razorpayWebhookHandler = async (
 			const orderId = entity["order_id"] as string | undefined;
 			const paymentId = entity["id"] as string | undefined;
 			const amountPaise = entity["amount"] as number | undefined;
-			const method =
-				typeof entity["method"] === "string" ? entity["method"] : "upi";
+			const method = entity["method"];
 
-			if (!orderId || !paymentId || amountPaise === undefined) {
+			if (
+				!orderId ||
+				!paymentId ||
+				amountPaise === undefined ||
+				entity["status"] !== "captured" ||
+				typeof method !== "string"
+			) {
 				return res.status(200).json({ received: true });
 			}
 
-			// Idempotent gate — same as verify endpoint
-			const order = await paymentOrderModel.findOneAndUpdate(
-				{ orderId, status: "Created" },
-				{ $set: { status: "Paid", paymentId } },
-				{ new: true },
-			);
-			if (!order) {
-				// Already processed — idempotent, return 200
-				return res.status(200).json({ received: true });
-			}
+			const pendingOrder = await paymentOrderModel.findOne({
+				orderId,
+				status: "Created",
+			});
+			if (!pendingOrder) return res.status(200).json({ received: true });
 
-			if (order.amountRs * 100 !== amountPaise) {
+			const expectedAmountPaise = getOrderAmountPaise(pendingOrder);
+			if (expectedAmountPaise === null || expectedAmountPaise !== amountPaise) {
 				logger.warn("[webhook] Amount mismatch for order", { orderId });
 				await paymentOrderModel.findOneAndUpdate(
-					{ orderId },
+					{ _id: pendingOrder._id, status: "Created" },
 					{ $set: { status: "Failed" } },
 				);
 				return res.status(200).json({ received: true });
 			}
 
-			await applySubscription(
-				order.userId.toString(),
-				order.plan,
-				order.durationMonths,
-				order.amountRs,
-				orderId,
-				paymentId,
-				method,
+			// The verification endpoint and webhook share the same transaction gate.
+			const order = await applyVerifiedPayment(
+				{
+					orderId,
+					userId: pendingOrder.userId.toString(),
+					paymentId,
+					plan: pendingOrder.plan,
+					durationMonths: pendingOrder.durationMonths,
+					amountPaise: expectedAmountPaise,
+					paymentMethod: method,
+				},
 				userModel,
 				subscriptionModel,
+				paymentOrderModel,
 			);
+			if (!order) {
+				// Already processed — idempotent, return 200
+				return res.status(200).json({ received: true });
+			}
 		} else if (event.event === "payment.failed") {
 			const entity = event.payload?.payment?.entity;
 			const orderId = entity?.["order_id"] as string | undefined;

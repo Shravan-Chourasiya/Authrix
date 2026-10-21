@@ -9,6 +9,8 @@ process.env.CLIENT_JWT_SECRET =
 	process.env.CLIENT_JWT_SECRET || "phase8-test-secret-not-for-production";
 process.env.TOTP_ENC_KEY =
 	process.env.TOTP_ENC_KEY || Buffer.alloc(32, 1).toString("base64");
+process.env.RAZORPAY_WEBHOOK_SECRET =
+	process.env.RAZORPAY_WEBHOOK_SECRET || "phase8-test-webhook-secret";
 
 const { deleteAccountController, loginController } = await import(
 	"./clientUser.controller.js"
