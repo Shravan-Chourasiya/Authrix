@@ -15,6 +15,7 @@ import { initUserModel } from "./modules/auth/models/user.schema.js";
 import { initSessionModel } from "./modules/auth/models/session.schema.js";
 import { initApiKeyModel } from "./modules/auth/models/apikey.schema.js";
 import { initSubscriptionModel } from "./modules/auth/models/subscription.schema.js";
+import { initPaymentOrderModel } from "./modules/auth/models/paymentOrder.schema.js";
 import { initClientUserModel } from "./modules/clientauth/schemas/userMongo.schema.js";
 import { initClientSessionModel } from "./modules/clientauth/schemas/clientSession.schema.js";
 import { initRawEventModel } from "./modules/metrics/models/rawEvent.schema.js";
@@ -61,6 +62,7 @@ const userModel = initUserModel(TaskapiDb);
 const sessionModel = initSessionModel(TaskapiDb);
 const apiKeyModel = initApiKeyModel(TaskapiDb);
 const subscriptionModel = initSubscriptionModel(TaskapiDb);
+const paymentOrderModel = initPaymentOrderModel(TaskapiDb);
 const clientUserModel = initClientUserModel(TaskapiClientsDb);
 const clientSessionModel = initClientSessionModel(TaskapiClientsDb);
 const rawEventsClientModel = await initRawEventModel(TaskapiClientsDb);
@@ -107,6 +109,7 @@ const subscriptionRouter: express.Router = createSubscriptionRouter({
 	userModel,
 	subscriptionModel,
 	sessionModel,
+	paymentOrderModel,
 });
 const generalRouter: express.Router = createGeneralRouter({
 	userModel,

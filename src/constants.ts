@@ -61,10 +61,16 @@ export const SUBSCRIPTION_PLANS = {
 
 export const SUBSCRIPTION_CONSTANTS = {
 	CURRENCY: "INR",
-	DAYS_PER_MONTH: 28,
 	TRANSACTION_ID_PREFIX: "TXN",
 	TRANSACTION_ID_BYTES: 8,
 } as const;
+
+/** Add `months` calendar months to `from`, preserving day-of-month clamping. */
+export function addCalendarMonths(from: Date, months: number): Date {
+	const d = new Date(from);
+	d.setMonth(d.getMonth() + months);
+	return d;
+}
 
 export const getPlanPrice = (
 	planName: keyof typeof SUBSCRIPTION_PLANS,

@@ -4,7 +4,7 @@ import type {
 	SubscriptionStaticMethods,
 	SubscriptionType,
 } from "../../../types/mongoModels/subscription.type.js";
-import { SUBSCRIPTION_CONSTANTS } from "../../../constants.js";
+import { addCalendarMonths } from "../../../constants.js";
 
 const subscriptionSchema = new mongoose.Schema(
 	{
@@ -86,14 +86,9 @@ const subscriptionSchema = new mongoose.Schema(
 
 subscriptionSchema.pre("save", function () {
 	if (this.isNew && !this.subscriptionEndDate) {
-		this.subscriptionEndDate = new Date(
-			this.lastSubscribedAt.getTime() +
-				this.subscriptionDurationMonths *
-					SUBSCRIPTION_CONSTANTS.DAYS_PER_MONTH *
-					24 *
-					60 *
-					60 *
-					1000,
+		this.subscriptionEndDate = addCalendarMonths(
+			this.lastSubscribedAt,
+			this.subscriptionDurationMonths,
 		);
 	}
 });

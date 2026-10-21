@@ -31,5 +31,25 @@ export function verifyRazorpaySignature(
 		.createHmac("sha256", config.RAZORPAY_KEY_SECRET)
 		.update(text)
 		.digest("hex");
-	return generated === signature;
+	if (generated.length !== signature.length) return false;
+	return crypto.timingSafeEqual(
+		Buffer.from(generated, "hex"),
+		Buffer.from(signature, "hex"),
+	);
+}
+
+export function verifyRazorpayWebhookSignature(
+	rawBody: Buffer,
+	signature: string,
+	webhookSecret: string,
+): boolean {
+	const generated = crypto
+		.createHmac("sha256", webhookSecret)
+		.update(rawBody)
+		.digest("hex");
+	if (generated.length !== signature.length) return false;
+	return crypto.timingSafeEqual(
+		Buffer.from(generated, "hex"),
+		Buffer.from(signature, "hex"),
+	);
 }
