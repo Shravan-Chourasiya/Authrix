@@ -13,10 +13,11 @@ function toStatusClass(code: number): StatusClass {
 }
 
 type AdminEventRequest = Request & {
-	// siteAdminController.utils.resolveAdminUser attaches these after verifying
-	// the admin session; the recordEvent guards on them before writing.
 	userID?: string;
+	siteAdminUser?: { userId: string; role: AdminRole };
 	_adminRole?: AdminRole;
+	_adminTargetUserId?: string;
+	_adminChanges?: { field: string; from: unknown; to: unknown }[];
 	_reqStartAt?: [number, number]; // process.hrtime() tuple
 };
 
@@ -35,11 +36,8 @@ function readErrorCode(res: Response): string | undefined {
 /**
  * Records one admin-event document per request to a site-admin route.
  *
- * Runs as the LAST site-admin middleware (after resolveAdminUser inside the
- * controllers), so every finished request has a verified adminId + role. This
- * deliberately does NOT run globally: it is applied per-router via a wrapper
- * that bails unless resolveAdminUser succeeded, keeping non-admin traffic out
- * of api_admin_events entirely.
+ * Runs after the router-level role middleware, so every finished request has
+ * a verified adminId + role. This deliberately does NOT run globally.
  *
  * Mirrors metricsCollector's finish/close contract:
  *   - "finish"  — normal completion; reads res.locals.errorCode stamped by the
@@ -58,7 +56,7 @@ export function createAdminMetricsMiddleware(
 		req._reqStartAt = process.hrtime();
 
 		const recordEvent = (event: AdminEventInput): void => {
-			// Only record requests that passed admin auth (resolveAdminUser ran).
+			// Only record requests that passed the router-level role check.
 			if (!req.userID || !req._adminRole) return;
 
 			const hrDiff = process.hrtime(req._reqStartAt);
@@ -76,6 +74,17 @@ export function createAdminMetricsMiddleware(
 					durationMs,
 					...(event.errorCode && { error: event.errorCode }),
 					...(req.ip && { ip: req.ip }),
+					...(req._adminTargetUserId && {
+						targetUserId: req._adminTargetUserId,
+					}),
+					...(req._adminChanges?.length && {
+						changes: req._adminChanges.filter(
+							(change) =>
+								!/(password|token|secret|otp|credential|hash)/i.test(
+									change.field,
+								),
+						),
+					}),
 				})
 				.catch((err: unknown) => {
 					// Fire-and-forget — never block or fail the admin response.
@@ -100,7 +109,7 @@ export function createAdminMetricsMiddleware(
 		res.on("finish", () => {
 			if (finished) return;
 			finished = true;
-			if (!req.userID || !req._adminRole) return;
+			if (!req.userID || !req._adminRole || !req.siteAdminUser) return;
 
 			const statusCode = res.statusCode;
 			const errorCode = readErrorCode(res);
@@ -115,7 +124,7 @@ export function createAdminMetricsMiddleware(
 
 		res.on("close", () => {
 			if (finished) return;
-			if (!req.userID || !req._adminRole) return;
+			if (!req.userID || !req._adminRole || !req.siteAdminUser) return;
 
 			recordEvent({
 				req,

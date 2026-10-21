@@ -38,6 +38,20 @@ const adminEventSchema = new mongoose.Schema<RawAdminEventDocument>(
 			type: String,
 			maxlength: METRICS_CONSTANTS.ERROR_LABEL_MAX_LENGTH,
 		},
+		targetUserId: { type: String },
+		changes: {
+			type: [
+				new mongoose.Schema(
+					{
+						field: { type: String, required: true },
+						from: { type: mongoose.Schema.Types.Mixed },
+						to: { type: mongoose.Schema.Types.Mixed },
+					},
+					{ _id: false },
+				),
+			],
+			default: undefined,
+		},
 	},
 	{
 		timestamps: false,
@@ -49,6 +63,7 @@ const adminEventSchema = new mongoose.Schema<RawAdminEventDocument>(
 adminEventSchema.index({ timestamp: -1 });
 adminEventSchema.index({ adminId: 1, timestamp: -1 });
 adminEventSchema.index({ route: 1, timestamp: -1 });
+adminEventSchema.index({ targetUserId: 1, timestamp: -1 });
 adminEventSchema.index(
 	{ timestamp: 1 },
 	{ expireAfterSeconds: METRICS_CONSTANTS.RAW_EVENT_TTL_SECONDS },

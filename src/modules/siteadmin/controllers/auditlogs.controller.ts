@@ -3,7 +3,7 @@ import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js"
 import type { RawAdminEventModel } from "../models/adminEvent.type.js";
 import type { SecurityEventModel } from "../models/securityEvent.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
-import { resolveAdminUser, isAdmin } from "../utils/siteAdminController.utils.js";
+import { getSiteAdminActor, isAdmin } from "../utils/siteAdminController.utils.js";
 
 type RequestWithUser = Request & { userID?: string };
 
@@ -38,10 +38,10 @@ export async function getAdminAuditLogs(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, adminEventModel }: Deps,
+	{ adminEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -72,10 +72,10 @@ export async function getUserActivityLogs(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, adminEventModel }: Deps,
+	{ adminEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { userId } = req.params;
@@ -87,7 +87,10 @@ export async function getUserActivityLogs(
 
 		const { match, limit } = auditQuery(req);
 		const logs = await adminEventModel
-			.find({ adminId: userId, ...match })
+			.find({
+				$or: [{ adminId: userId }, { targetUserId: userId }],
+				...match,
+			})
 			.sort({ timestamp: -1 })
 			.limit(limit)
 			.lean();
@@ -104,10 +107,10 @@ export async function getErrorLogs(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, adminEventModel }: Deps,
+	{ adminEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { match, limit } = auditQuery(req);
@@ -129,10 +132,10 @@ export async function getSecurityEvents(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, adminEventModel, securityEventModel }: Deps,
+	{ adminEventModel, securityEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { match, limit } = auditQuery(req);

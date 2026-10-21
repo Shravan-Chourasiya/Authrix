@@ -1,7 +1,8 @@
-import type { Request, Response } from "express";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import { AppError } from "../../../types/errors.interface.js";
 import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js";
+import { ROLE_RANK, type UserRole } from "../../../constants.js";
 import type { AdminRole } from "../models/adminEvent.type.js";
 
 // ─── Hard window cap for raw_events queries ───────────────────────────────────
@@ -27,11 +28,18 @@ export function applyHardWindowCap(from?: Date, to?: Date): void {
 	}
 }
 
+export type AdminAuditChange = {
+	field: string;
+	from: unknown;
+	to: unknown;
+};
+
 type RequestWithUser = Request & {
 	userID?: string;
-	// Set by the admin metrics collector? No — set here by resolveAdminUser.
-	// adminMetricsCollector reads it to stamp the event with the acting role.
+	siteAdminUser?: ResolvedAdmin;
 	_adminRole?: AdminRole;
+	_adminTargetUserId?: string;
+	_adminChanges?: AdminAuditChange[];
 };
 
 export type ResolvedAdmin = {
@@ -39,45 +47,79 @@ export type ResolvedAdmin = {
 	role: AdminRole;
 };
 
-export async function resolveAdminUser(
+export function getSiteAdminActor(
 	req: RequestWithUser,
 	res: Response,
-	userModel: UserStaticMethods,
-): Promise<ResolvedAdmin | null> {
-	const userId = req.userID;
-	if (!userId) {
+): ResolvedAdmin | null {
+	if (!req.siteAdminUser) {
 		res.status(401).json(standardResponse(false, "Unauthorized", null));
 		return null;
 	}
+	return req.siteAdminUser;
+}
 
-	const user = await userModel.findById(userId).select("role status");
-	if (!user) {
-		res.status(401).json(standardResponse(false, "Unauthorized", null));
-		return null;
-	}
-	if (user.status !== "active") {
-		res.status(403).json(standardResponse(false, "Account is not active", null));
-		return null;
-	}
+export function createRequireRole(userModel: UserStaticMethods) {
+	return (minRole: Extract<UserRole, AdminRole>): RequestHandler =>
+		async (req: RequestWithUser, res: Response, next: NextFunction) => {
+			try {
+				const userId = req.userID;
+				if (!userId) {
+					res.status(401).json(standardResponse(false, "Unauthorized", null));
+					return;
+				}
 
-	// roles is stored as string[] in the schema
-	const rolesArr = Array.isArray(user.role) ? user.role : [user.role];
-	const role: AdminRole | null = rolesArr.includes("admin")
-		? "admin"
-		: rolesArr.includes("moderator")
-		? "moderator"
-		: null;
+				const user = await userModel
+					.findById(userId)
+					.select("role status isDeleted isBlackListed");
+				if (!user) {
+					res.status(401).json(standardResponse(false, "Unauthorized", null));
+					return;
+				}
+				if (
+					user.status !== "active" ||
+					user.isDeleted === true ||
+					user.isBlackListed === true
+				) {
+					res.status(403).json(
+						standardResponse(false, "Account is not active", null),
+					);
+					return;
+				}
 
-	if (!role) {
-		res.status(403).json(standardResponse(false, "Forbidden: insufficient permissions", null));
-		return null;
-	}
+				const roles: unknown[] = Array.isArray(user.role)
+					? user.role
+					: [user.role];
+				const role: AdminRole | null = roles.includes("admin")
+					? "admin"
+					: roles.includes("moderator")
+						? "moderator"
+						: null;
+				if (!role || ROLE_RANK[role] < ROLE_RANK[minRole]) {
+					res.status(403).json(
+						standardResponse(false, "Forbidden: insufficient permissions", null),
+					);
+					return;
+				}
 
-	// Stamp the resolved role onto the request so the admin metrics collector
-	// (running last, per-router) can write it into the admin event.
-	req._adminRole = role;
+				req.siteAdminUser = { userId, role };
+				req._adminRole = role;
+				next();
+			} catch (error) {
+				next(error);
+			}
+		};
+}
 
-	return { userId, role };
+export function setAdminAuditContext(
+	req: Request,
+	targetUserId: string,
+	changes: AdminAuditChange[] = [],
+): void {
+	const adminReq = req as RequestWithUser;
+	adminReq._adminTargetUserId = targetUserId;
+	adminReq._adminChanges = changes.filter(
+		(change) => !/(password|token|secret|otp|credential|hash)/i.test(change.field),
+	);
 }
 
 export function isAdmin(admin: ResolvedAdmin): boolean {

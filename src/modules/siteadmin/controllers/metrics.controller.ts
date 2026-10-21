@@ -4,7 +4,7 @@ import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js"
 import type { RawEventModel } from "../../metrics/types/rawEvent.type.js";
 import type { IRollupBucket } from "../../metrics/types/rollupData.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
-import { resolveAdminUser, isAdmin, applyHardWindowCap } from "../utils/siteAdminController.utils.js";
+import { getSiteAdminActor, isAdmin, applyHardWindowCap } from "../utils/siteAdminController.utils.js";
 import {
 	selectRollupTier,
 	aggregateBucketsSiteWide,
@@ -46,7 +46,7 @@ export async function getUserGrowthMetrics(
 	{ userModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const stats = await userModel.getStatistics();
@@ -76,10 +76,10 @@ export async function getEngagementMetrics(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, Rollup1d }: Deps,
+	{ Rollup1d }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { from, to } = windowOr24h(req);
@@ -112,10 +112,10 @@ export async function getFeatureUsageStats(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, rawEventModel }: Deps,
+	{ rawEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { from, to } = rawWindow(req);
@@ -148,7 +148,7 @@ export async function getSubscriptionTrends(
 	{ userModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const trends = await (userModel as any).aggregate([
@@ -176,10 +176,10 @@ export async function exportMetrics(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, rawEventModel }: Deps,
+	{ rawEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res.status(403).json(standardResponse(false, "Only admins can export metrics", null));
@@ -250,7 +250,7 @@ export async function generateReport(
 	{ userModel, rawEventModel, Rollup5m, Rollup1h, Rollup1d }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res.status(403).json(standardResponse(false, "Only admins can generate reports", null));

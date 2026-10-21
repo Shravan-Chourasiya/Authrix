@@ -3,6 +3,12 @@ import type { StatusClass } from "../../metrics/types/rawEvent.type.js";
 
 export type AdminRole = "admin" | "moderator";
 
+export type AdminEventChange = {
+	field: string;
+	from: unknown;
+	to: unknown;
+};
+
 // ─── Admin event document ──────────────────────────────────────────────────────
 // One document = one completed request to a site-admin route, authenticated by
 // the acting admin's JWT session (not an API key). Stored in a plain collection
@@ -21,8 +27,10 @@ export type RawAdminEventType = {
 	// ── Optional enrichment ────────────────────────────────────────────────────
 	ip?:    string;           // client IP
 	error?: string;           // short error label for 4xx/5xx, e.g. "VALIDATION_ERROR"
+	targetUserId?: string;
+	changes?: AdminEventChange[];
 };
 
-export interface RawAdminEventDocument extends RawAdminEventType, Document {}
+export type RawAdminEventDocument = RawAdminEventType & Document;
 
-export interface RawAdminEventModel extends Model<RawAdminEventDocument> {}
+export type RawAdminEventModel = Model<RawAdminEventDocument>;

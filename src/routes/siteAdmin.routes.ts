@@ -12,6 +12,13 @@ import {
 	userActionSchema,
 	modifySubscriptionSchema,
 } from "../libs/zod/siteAdmin.zodschema.js";
+import {
+	adminCreateUserSchema,
+	adminModifyUserSchema,
+	assignRoleSchema,
+	forcePasswordResetSchema,
+} from "../modules/siteadmin/schemas/siteadmin.zodschema.js";
+import { createRequireRole } from "../modules/siteadmin/utils/siteAdminController.utils.js";
 import * as usersController from "../modules/siteadmin/controllers/users.controller.js";
 import * as apiKeysController from "../modules/siteadmin/controllers/apikeys.controller.js";
 import * as subscriptionsController from "../modules/siteadmin/controllers/subscriptions.controller.js";
@@ -54,13 +61,12 @@ export function createSiteAdminRouter({
 		strictAuthHandlerFunction,
 		asyncErrorHandler,
 	);
+	const requireRole = createRequireRole(userModel);
 
-	router.use(strictAuthHandler);
+	router.use(strictAuthHandler, requireRole("moderator"));
 
 	// Record admin actions (POST/PATCH/DELETE) to the admin-event collection.
-	// Runs after strictAuth + per-controller resolveAdminUser, so every request
-	// it records has a verified adminId + role. Read-only GETs are skipped to
-	// keep api_admin_events focused on actions (that's what the audit log is for).
+	// Read-only GETs are skipped to keep api_admin_events focused on actions.
 	const adminMetrics = createAdminMetricsMiddleware(adminEventModel);
 	router.use((req, res, next) => {
 		if (
@@ -80,20 +86,31 @@ export function createSiteAdminRouter({
 		usersController.getAllUsers(req, res, next, userModel),
 	);
 
-	router.post("/users/create", (req, res, next) =>
-		usersController.createUser(req, res, next, userModel),
+	router.post(
+		"/users/create",
+		ZodValidatorMiddleware(adminCreateUserSchema),
+		(req, res, next) =>
+			usersController.createUser(req, res, next, userModel),
 	);
 
-	router.patch("/users/modify", (req, res, next) =>
-		usersController.modifyUser(req, res, next, userModel),
+	router.patch(
+		"/users/:userId/modify",
+		ZodValidatorMiddleware(adminModifyUserSchema),
+		(req, res, next) => usersController.modifyUser(req, res, next, userModel),
 	);
 
-	router.patch("/users/force-password-reset", (req, res, next) =>
-		usersController.forcePasswordReset(req, res, next, userModel),
+	router.patch(
+		"/users/:userId/force-password-reset",
+		ZodValidatorMiddleware(forcePasswordResetSchema),
+		(req, res, next) =>
+			usersController.forcePasswordReset(req, res, next, userModel, sessionModel),
 	);
 
-	router.patch("/users/assign-role", (req, res, next) =>
-		usersController.assignUserRole(req, res, next, userModel),
+	router.patch(
+		"/users/:userId/assign-role",
+		ZodValidatorMiddleware(assignRoleSchema),
+		(req, res, next) =>
+			usersController.assignUserRole(req, res, next, userModel, sessionModel),
 	);
 
 	// filter via ?status=suspended  (was /users/filter/:status)

@@ -3,16 +3,142 @@ import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js"
 import type { SessionStaticMethods } from "../../../types/mongoModels/session.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import {
-	resolveAdminUser,
+	getSiteAdminActor,
 	isAdmin,
+	setAdminAuditContext,
 } from "../utils/siteAdminController.utils.js";
 import z from "zod";
 import { userActionSchema } from "../../../libs/zod/siteAdmin.zodschema.js";
-import type { UserRole } from "../../../constants.js";
-import { ROLE_RANK } from "../../../constants.js";
-import { hashPassword } from "../../auth/utils/authcontroller.utils.js";
+import {
+	adminCreateUserSchema,
+	adminFilteredUsersQuerySchema,
+	adminModifyUserSchema,
+	adminUsersQuerySchema,
+	assignRoleSchema,
+} from "../schemas/siteadmin.zodschema.js";
+import { AUTH_OTP_PURPOSES, ROLE_RANK, type UserRole } from "../../../constants.js";
+import {
+	hashPassword,
+	sendAndStoreOTP,
+} from "../../auth/utils/authcontroller.utils.js";
 
 type RequestWithUser = Request & { userID?: string };
+
+const USER_LIST_FIELDS =
+	"username email role status isVerified createdAt subscriptionType profile";
+
+type AdminTarget = {
+	role: unknown;
+	status: unknown;
+	isDeleted?: boolean;
+	isBlackListed?: boolean;
+	blackListReason?: unknown;
+	blackListedAt?: unknown;
+	deletedAt?: unknown;
+	deletedBy?: unknown;
+	scheduledDeletionAt?: unknown;
+	username?: unknown;
+	email?: unknown;
+	phone?: unknown;
+	profile?: {
+		firstName?: unknown;
+		lastName?: unknown;
+		bio?: unknown;
+		country?: unknown;
+	};
+};
+
+function getRoleRank(role: unknown): number | null {
+	if (typeof role !== "string" || !Object.prototype.hasOwnProperty.call(ROLE_RANK, role)) {
+		return null;
+	}
+	return ROLE_RANK[role as UserRole];
+}
+
+function isActiveAdminTarget(target: AdminTarget): boolean {
+	return (
+		target.role === "admin" &&
+		target.status === "active" &&
+		target.isDeleted !== true &&
+		target.isBlackListed !== true
+	);
+}
+
+async function wouldRemoveLastActiveAdmin(
+	userModel: UserStaticMethods,
+	target: AdminTarget,
+): Promise<boolean> {
+	if (!isActiveAdminTarget(target)) return false;
+	const activeAdmins = await userModel.countDocuments({
+		role: "admin",
+		status: "active",
+		isDeleted: { $ne: true },
+		isBlackListed: { $ne: true },
+	});
+	return activeAdmins <= 1;
+}
+
+function ensureActorOutranksTarget(
+	admin: NonNullable<ReturnType<typeof getSiteAdminActor>>,
+	target: AdminTarget,
+	targetId: string,
+	res: Response,
+): boolean {
+	if (admin.userId === targetId) {
+		res.status(403).json(
+			standardResponse(false, "You cannot modify your own account", null),
+		);
+		return false;
+	}
+	const targetRank = getRoleRank(target.role);
+	if (targetRank === null || ROLE_RANK[admin.role] <= targetRank) {
+		res.status(403).json(
+			standardResponse(false, "You cannot manage an equal or higher role", null),
+		);
+		return false;
+	}
+	return true;
+}
+
+function getAuditChanges(
+	target: AdminTarget,
+	updates: Record<string, unknown>,
+): { field: string; from: unknown; to: unknown }[] {
+	return Object.entries(updates).map(([field, to]) => {
+		const from = field.startsWith("profile.")
+			? target.profile?.[
+					field.slice("profile.".length) as keyof NonNullable<
+						AdminTarget["profile"]
+					>
+				]
+			: target[field as keyof AdminTarget];
+		return { field, from, to };
+	});
+}
+
+function getTargetUserId(req: Request, res: Response): string | null {
+	const userId = req.params.userId;
+	if (typeof userId !== "string" || userId.length === 0) {
+		res.status(400).json(standardResponse(false, "Missing userId", null));
+		return null;
+	}
+	return userId;
+}
+
+function parseUsersQuery<T extends z.ZodType>(
+	schema: T,
+	query: Request["query"],
+	res: Response,
+): z.infer<T> | null {
+	const parsed = schema.safeParse(query);
+	if (!parsed.success) {
+		res.status(400).json(
+			standardResponse(false, "Invalid user list query", parsed.error.issues),
+		);
+		return null;
+	}
+	return parsed.data;
+}
 
 export async function getAllUsers(
 	req: RequestWithUser,
@@ -21,22 +147,31 @@ export async function getAllUsers(
 	userModel: UserStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
+		const query = parseUsersQuery(adminUsersQuerySchema, req.query, res);
+		if (!query) return;
+		const filter = query.cursor ? { _id: { $gt: query.cursor } } : {};
 		const users = await userModel
-			.find({})
-			.select("-passwordHash -lastPassword -twoFASecret")
+			.find(filter)
+			.select(USER_LIST_FIELDS)
+			.sort({ _id: 1 })
+			.limit(query.limit + 1)
 			.lean();
-		if (!users || users.length === 0) {
-			return res
-				.status(200)
-				.json(standardResponse(true, "Users fetched successfully", []));
-		}
+		const hasNextPage = users.length > query.limit;
+		const items = hasNextPage ? users.slice(0, query.limit) : users;
+		const lastItem = items[items.length - 1];
+		const nextCursor = hasNextPage && lastItem ? String(lastItem._id) : null;
 
 		return res
 			.status(200)
-			.json(standardResponse(true, "Users fetched successfully", users));
+			.json(
+				standardResponse(true, "Users fetched successfully", {
+					items,
+					nextCursor,
+				}),
+			);
 	} catch (err) {
 		next(err);
 	}
@@ -49,29 +184,33 @@ export async function getFilteredUsers(
 	userModel: UserStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
-		const status = req.query.status;
-		if (!status || typeof status !== "string" || status.trim() === "") {
-			return res
-				.status(400)
-				.json(standardResponse(false, "Status filter is required", null));
-		}
+		const query = parseUsersQuery(adminFilteredUsersQuerySchema, req.query, res);
+		if (!query) return;
+		const filter: Record<string, unknown> = { status: query.status };
+		if (query.cursor) filter._id = { $gt: query.cursor };
 
 		const users = await userModel
-			.find({ status })
-			.select("-passwordHash -lastPassword -twoFASecret")
+			.find(filter)
+			.select(USER_LIST_FIELDS)
+			.sort({ _id: 1 })
+			.limit(query.limit + 1)
 			.lean();
-		if (!users || users.length === 0) {
-			return res
-				.status(200)
-				.json(standardResponse(true, "Users fetched successfully", []));
-		}
+		const hasNextPage = users.length > query.limit;
+		const items = hasNextPage ? users.slice(0, query.limit) : users;
+		const lastItem = items[items.length - 1];
+		const nextCursor = hasNextPage && lastItem ? String(lastItem._id) : null;
 
 		return res
 			.status(200)
-			.json(standardResponse(true, "Users fetched successfully", users));
+			.json(
+				standardResponse(true, "Users fetched successfully", {
+					items,
+					nextCursor,
+				}),
+			);
 	} catch (err) {
 		next(err);
 	}
@@ -84,10 +223,11 @@ export async function getUserById(
 	userModel: UserStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
-		const { userId } = req.params;
+		const userId = getTargetUserId(req, res);
+		if (!userId) return;
 		const user = await userModel
 			.findById(userId)
 			.select("-passwordHash -lastPassword -twoFASecret")
@@ -114,10 +254,11 @@ export async function userAction(
 	sessionModel: SessionStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
-		const { userId } = req.params;
+		const userId = getTargetUserId(req, res);
+		if (!userId) return;
 		const { action, reason }: z.infer<typeof userActionSchema> = req.body;
 
 		// moderators can only suspend
@@ -127,6 +268,31 @@ export async function userAction(
 				.json(
 					standardResponse(false, "Moderators can only suspend users", null),
 				);
+		}
+
+		const target = await userModel
+			.findById(userId)
+			.select(
+				"role status isDeleted isBlackListed blackListReason blackListedAt deletedAt deletedBy scheduledDeletionAt",
+			)
+			.lean();
+		if (!target) {
+			return res
+				.status(404)
+				.json(standardResponse(false, "User not found", null));
+		}
+
+		if (
+			admin.role === "admin" &&
+			(action === "suspend" || action === "blacklist" || action === "delete") &&
+			(await wouldRemoveLastActiveAdmin(userModel, target as AdminTarget))
+		) {
+			return res
+				.status(409)
+				.json(standardResponse(false, "Cannot remove the last active admin", null));
+		}
+		if (!ensureActorOutranksTarget(admin, target as AdminTarget, userId, res)) {
+			return;
 		}
 
 		const now = new Date();
@@ -157,6 +323,10 @@ export async function userAction(
 				break;
 		}
 
+		await sessionModel.revokeAllUserSessions(
+			String(userId),
+			`Admin action: ${action}`,
+		);
 		const updated = await userModel
 			.findByIdAndUpdate(userId, { $set: update }, { new: true })
 			.select("-passwordHash -lastPassword -twoFASecret");
@@ -166,11 +336,10 @@ export async function userAction(
 				.json(standardResponse(false, "User not found", null));
 		}
 
-		// AUTH-H3: revoke all active sessions when an admin suspends, blacklists
-		// or deletes a user so they can't keep using existing tokens.
-		await sessionModel.revokeAllUserSessions(
-			String(userId),
-			`Admin action: ${action}`,
+		setAdminAuditContext(
+			req,
+			userId,
+			getAuditChanges(target as AdminTarget, update),
 		);
 
 		return res
@@ -188,7 +357,7 @@ export async function restoreUser(
 	userModel: UserStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		if (!isAdmin(admin)) {
@@ -197,7 +366,8 @@ export async function restoreUser(
 				.json(standardResponse(false, "Only admins can restore users", null));
 		}
 
-		const { userId } = req.params;
+		const userId = getTargetUserId(req, res);
+		if (!userId) return;
 		const updated = await userModel
 			.findByIdAndUpdate(
 				userId,
@@ -235,7 +405,7 @@ export async function modifyUser(
 	userModel: UserStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -243,14 +413,33 @@ export async function modifyUser(
 				.json(standardResponse(false, "Only admins can modify users", null));
 		}
 
-		const { userId } = req.params;
-		const { username, email, phone, profile } = req.body;
+		const userId = getTargetUserId(req, res);
+		if (!userId) return;
+		const { username, email, phone, profile }: z.infer<
+			typeof adminModifyUserSchema
+		> = req.body;
+		const target = await userModel
+			.findById(userId)
+			.select("role status isDeleted isBlackListed username email phone profile")
+			.lean();
+		if (!target) {
+			return res
+				.status(404)
+				.json(standardResponse(false, "User not found", null));
+		}
+		if (!ensureActorOutranksTarget(admin, target as AdminTarget, userId, res)) {
+			return;
+		}
 
 		const updates: Record<string, unknown> = {};
 		if (username !== undefined) updates.username = username;
 		if (email !== undefined) updates.email = email;
 		if (phone !== undefined) updates.phone = phone;
-		if (profile !== undefined) updates.profile = profile;
+		if (profile !== undefined) {
+			for (const [field, value] of Object.entries(profile)) {
+				updates[`profile.${field}`] = value;
+			}
+		}
 
 		if (Object.keys(updates).length === 0) {
 			return res
@@ -271,6 +460,11 @@ export async function modifyUser(
 				.json(standardResponse(false, "User not found", null));
 		}
 
+		setAdminAuditContext(
+			req,
+			userId,
+			getAuditChanges(target as AdminTarget, updates),
+		);
 		return res
 			.status(200)
 			.json(standardResponse(true, "User updated successfully", updated));
@@ -286,7 +480,7 @@ export async function createUser(
 	userModel: UserStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -294,17 +488,16 @@ export async function createUser(
 				.json(standardResponse(false, "Only admins can create users", null));
 		}
 
-		const { username, email, password, role } = req.body;
-		if (!username || !email || !password) {
+		const {
+			username,
+			email,
+			password,
+			role = "user",
+		}: z.infer<typeof adminCreateUserSchema> = req.body;
+		if (ROLE_RANK[role] > ROLE_RANK[admin.role]) {
 			return res
-				.status(400)
-				.json(
-					standardResponse(
-						false,
-						"username, email and password are required",
-						null,
-					),
-				);
+				.status(403)
+				.json(standardResponse(false, "Cannot assign a higher role", null));
 		}
 
 		const existing = await userModel.findByEmail(email);
@@ -319,13 +512,19 @@ export async function createUser(
 			username,
 			email,
 			passwordHash,
-			role: role ?? "user",
+			role,
 			status: "active",
 			isVerified: true,
 			verifiedAt: new Date(),
 			subscriptionType: "Free",
 		});
 
+		setAdminAuditContext(req, String(user._id), [
+			{ field: "username", from: undefined, to: username },
+			{ field: "email", from: undefined, to: email },
+			{ field: "role", from: undefined, to: role },
+			{ field: "status", from: undefined, to: "active" },
+		]);
 		return res.status(201).json(
 			standardResponse(true, "User created successfully", {
 				userId: user._id,
@@ -343,9 +542,10 @@ export async function forcePasswordReset(
 	res: Response,
 	next: NextFunction,
 	userModel: UserStaticMethods,
+	sessionModel: SessionStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -359,34 +559,50 @@ export async function forcePasswordReset(
 				);
 		}
 
-		const { userId } = req.params;
+		const userId = getTargetUserId(req, res);
+		if (!userId) return;
 
 		const user = await userModel
 			.findById(userId)
-			.select("+passwordHash +lastPassword");
+			.select("email role status isDeleted isBlackListed")
+			.lean();
 		if (!user) {
 			return res
 				.status(404)
 				.json(standardResponse(false, "User not found", null));
 		}
-
-		// AUTH-M4: hash via the shared hashPassword() util.
-		const tempPassword = req.body.tempPassword;
-		if (!tempPassword || typeof tempPassword !== "string") {
-			return res
-				.status(400)
-				.json(standardResponse(false, "tempPassword is required", null));
+		if (!ensureActorOutranksTarget(admin, user as AdminTarget, userId, res)) {
+			return;
 		}
-		// AUTH-M3: store the previous hash for reuse-checking.
-		user.lastPassword = user.passwordHash;
-		user.passwordHash = await hashPassword(tempPassword);
-		user.lastPasswordChangedAt = new Date();
-		await user.save();
 
-		// Never return the password to the client.
+		await sessionModel.revokeAllUserSessions(
+			userId,
+			"Admin requested password reset",
+		);
+		const resetEmail = await sendAndStoreOTP(
+			user.email,
+			AUTH_OTP_PURPOSES.FORGOT_PASSWORD_INIT,
+			userId,
+			"resetPassword",
+		);
+		if (!resetEmail.success) {
+			return res
+				.status(502)
+				.json(
+					standardResponse(
+						false,
+						resetEmail.message || "Unable to send password reset email",
+						null,
+					),
+				);
+		}
+
+		setAdminAuditContext(req, userId, [
+			{ field: "passwordResetEmailStatus", from: "notSent", to: "sent" },
+		]);
 		return res
 			.status(200)
-			.json(standardResponse(true, "Password reset successfully", null));
+			.json(standardResponse(true, "Password reset email sent successfully", null));
 	} catch (err) {
 		next(err);
 	}
@@ -397,9 +613,10 @@ export async function assignUserRole(
 	res: Response,
 	next: NextFunction,
 	userModel: UserStaticMethods,
+	sessionModel: SessionStaticMethods,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -407,15 +624,46 @@ export async function assignUserRole(
 				.json(standardResponse(false, "Only admins can assign roles", null));
 		}
 
-		const { userId } = req.params;
-		const { role }: { role: UserRole } = req.body;
-
-		if (!role || !(role in ROLE_RANK)) {
+		const userId = getTargetUserId(req, res);
+		if (!userId) return;
+		const { role }: z.infer<typeof assignRoleSchema> = req.body;
+		const target = await userModel
+			.findById(userId)
+			.select("role status isDeleted isBlackListed")
+			.lean();
+		if (!target) {
 			return res
-				.status(400)
-				.json(standardResponse(false, "Invalid role", null));
+				.status(404)
+				.json(standardResponse(false, "User not found", null));
+		}
+		if (
+			admin.role === "admin" &&
+			target.role === "admin" &&
+			role !== "admin" &&
+			(await wouldRemoveLastActiveAdmin(userModel, target as AdminTarget))
+		) {
+			return res
+				.status(409)
+				.json(standardResponse(false, "Cannot remove the last active admin", null));
+		}
+		if (!ensureActorOutranksTarget(admin, target as AdminTarget, userId, res)) {
+			return;
+		}
+		if (ROLE_RANK[role] > ROLE_RANK[admin.role]) {
+			return res
+				.status(403)
+				.json(standardResponse(false, "Cannot assign a higher role", null));
+		}
+		if (target.role === role) {
+			return res
+				.status(200)
+				.json(standardResponse(true, "Role already assigned", null));
 		}
 
+		await sessionModel.revokeAllUserSessions(
+			userId,
+			"Admin changed user role",
+		);
 		const updated = await userModel
 			.findByIdAndUpdate(userId, { $set: { role } }, { new: true })
 			.select("-passwordHash -lastPassword -twoFASecret");
@@ -425,6 +673,9 @@ export async function assignUserRole(
 				.json(standardResponse(false, "User not found", null));
 		}
 
+		setAdminAuditContext(req, userId, [
+			{ field: "role", from: target.role, to: role },
+		]);
 		return res
 			.status(200)
 			.json(standardResponse(true, "Role assigned successfully", updated));

@@ -4,7 +4,7 @@ import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js"
 import type { RawEventModel } from "../../metrics/types/rawEvent.type.js";
 import type { IRollupBucket } from "../../metrics/types/rollupData.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
-import { resolveAdminUser, applyHardWindowCap } from "../utils/siteAdminController.utils.js";
+import { getSiteAdminActor, applyHardWindowCap } from "../utils/siteAdminController.utils.js";
 import {
 	selectRollupTier,
 	aggregateBucketsSiteWide,
@@ -34,10 +34,10 @@ export async function getApiUsageStats(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, Rollup5m, Rollup1h, Rollup1d }: Deps,
+	{ Rollup5m, Rollup1h, Rollup1d }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { from: rawFrom, to: rawTo } = req.query;
@@ -60,10 +60,10 @@ export async function getApiLatencyStats(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, rawEventModel }: Deps,
+	{ rawEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { from, to } = rawWindow(req);
@@ -95,10 +95,10 @@ export async function getApiErrorStats(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, rawEventModel }: Deps,
+	{ rawEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { from, to } = rawWindow(req);
@@ -128,10 +128,10 @@ export async function getApiTrafficByUser(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, rawEventModel }: Deps,
+	{ rawEventModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { userId } = req.params;

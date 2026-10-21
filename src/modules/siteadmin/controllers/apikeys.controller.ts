@@ -6,7 +6,7 @@ import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js"
 import type { ApiKeyStaticMethods } from "../../../types/mongoModels/apikeys.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import {
-	resolveAdminUser,
+	getSiteAdminActor,
 	isAdmin,
 } from "../utils/siteAdminController.utils.js";
 
@@ -21,10 +21,10 @@ export async function getUserApiKeys(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, apiKeyModel }: Deps,
+	{ apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { userId } = req.params;
@@ -53,10 +53,10 @@ export async function revokeApiKey(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, apiKeyModel }: Deps,
+	{ apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		if (!isAdmin(admin)) {
@@ -88,10 +88,10 @@ export async function blacklistApiKey(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, apiKeyModel }: Deps,
+	{ apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		if (!isAdmin(admin)) {
@@ -129,7 +129,7 @@ export async function createUserApiKey(
 	{ userModel, apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -202,7 +202,7 @@ export async function deleteApiKey(
 	{ userModel, apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -231,10 +231,10 @@ export async function restoreApiKey(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, apiKeyModel }: Deps,
+	{ apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -271,10 +271,10 @@ export async function modifyApiKey(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, apiKeyModel }: Deps,
+	{ apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -321,10 +321,10 @@ export async function rotateApiKey(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, apiKeyModel }: Deps,
+	{ apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -368,10 +368,10 @@ export async function whitelistApiKey(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, apiKeyModel }: Deps,
+	{ apiKeyModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res

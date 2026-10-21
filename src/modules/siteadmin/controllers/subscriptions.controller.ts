@@ -3,7 +3,7 @@ import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js"
 import type { SubscriptionStaticMethods } from "../../../types/mongoModels/subscription.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import {
-	resolveAdminUser,
+	getSiteAdminActor,
 	isAdmin,
 } from "../utils/siteAdminController.utils.js";
 import z from "zod";
@@ -20,10 +20,10 @@ export async function getUserSubscription(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, subscriptionModel }: Deps,
+	{ subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { userId } = req.params;
@@ -60,7 +60,7 @@ export async function modifyUserSubscription(
 	{ userModel, subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		if (!isAdmin(admin)) {
@@ -121,7 +121,7 @@ export async function createUserSubscription(
 	{ userModel, subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -191,7 +191,7 @@ export async function deleteUserSubscription(
 	{ userModel, subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -226,10 +226,10 @@ export async function blacklistUserSubscription(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, subscriptionModel }: Deps,
+	{ subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -269,10 +269,10 @@ export async function suspendUserSubscription(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, subscriptionModel }: Deps,
+	{ subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 
 		const { userId } = req.params;
@@ -302,10 +302,10 @@ export async function restoreUserSubscription(
 	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
-	{ userModel, subscriptionModel }: Deps,
+	{ subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -357,7 +357,7 @@ export async function extendUserTrial(
 	{ userModel, subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -410,7 +410,7 @@ export async function expireUserSubscription(
 	{ userModel, subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res
@@ -456,7 +456,7 @@ export async function changeUserSubscriptionTier(
 	{ userModel, subscriptionModel }: Deps,
 ) {
 	try {
-		const admin = await resolveAdminUser(req, res, userModel);
+		const admin = getSiteAdminActor(req, res);
 		if (!admin) return;
 		if (!isAdmin(admin)) {
 			return res

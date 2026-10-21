@@ -2,8 +2,8 @@ import z from "zod";
 
 export const userActionSchema = z.object({
 	action: z.enum(["suspend", "blacklist", "delete"]),
-	reason: z.string().optional(),
-});
+	reason: z.string().max(300).optional(),
+}).strict();
 
 export const modifySubscriptionSchema = z.object({
 	subscriptionType: z.enum(["Free", "Basic", "Pro"]),

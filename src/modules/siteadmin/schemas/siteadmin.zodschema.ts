@@ -1,4 +1,9 @@
 import z from "zod";
+import {
+	emailSchema,
+	passwordSchema,
+	usernameSchema,
+} from "../../../libs/zod/auth.zodschema.js";
 
 // ── API Key schemas ────────────────────────────────────────────────────────────
 
@@ -41,27 +46,38 @@ export const changeSubscriptionTierSchema = z.object({
 // ── User schemas ───────────────────────────────────────────────────────────────
 
 export const adminCreateUserSchema = z.object({
-	username: z.string().min(3).max(40),
-	email: z.string().email(),
-	password: z.string().min(8),
+	username: usernameSchema,
+	email: emailSchema,
+	password: passwordSchema,
 	role: z.enum(["user", "developer", "moderator", "admin"]).optional(),
-});
+}).strict();
 
 export const adminModifyUserSchema = z.object({
-	username: z.string().min(3).max(40).optional(),
-	email: z.string().email().optional(),
-	phone: z.string().optional(),
+	username: usernameSchema.optional(),
+	email: emailSchema.optional(),
+	phone: z.string().min(1).max(20).optional(),
 	profile: z.object({
 		firstName: z.string().max(50).optional(),
 		lastName: z.string().max(50).optional(),
 		bio: z.string().max(500).optional(),
 		country: z.string().optional(),
-	}).optional(),
-}).refine((d) => Object.keys(d).length > 0, { message: "At least one field must be provided" });
+	}).strict().optional(),
+}).strict().refine((d) => Object.keys(d).length > 0, { message: "At least one field must be provided" });
 
 export const assignRoleSchema = z.object({
 	role: z.enum(["user", "developer", "moderator", "admin"]),
-});
+}).strict();
+
+export const adminUsersQuerySchema = z.object({
+	limit: z.coerce.number().int().min(1).max(100).default(50),
+	cursor: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
+}).strict();
+
+export const adminFilteredUsersQuerySchema = adminUsersQuerySchema.extend({
+	status: z.enum(["active", "unverified", "suspended", "deleted"]),
+}).strict();
+
+export const forcePasswordResetSchema = z.object({}).strict().optional();
 
 // ── Metrics / report schemas ───────────────────────────────────────────────────
 
