@@ -32,7 +32,7 @@ export type RawEventType = {
 	// ── Optional enrichment ───────────────────────────────────────────────────
 	// Populated when available; never throw if missing.
 	userAgent?: string;        // truncated to 200 chars to cap document size
-	ip?:        string;        // client IP (hashed/masked in production if needed)
+	ip?:        string;        // IPv4 /24 or IPv6 /48 prefix; host bits are discarded
 	error?:     string;        // short error label for 4xx/5xx, e.g. "VALIDATION_ERROR"
 };
 

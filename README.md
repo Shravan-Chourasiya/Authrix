@@ -43,11 +43,12 @@ The server listens on `http://localhost:3000` by default.
 | `npm run build`         | Compile TypeScript (`tsc`)                     |
 | `npm run typecheck`     | Type-check without emitting                    |
 | `npm run lint`          | Run ESLint over `.ts` files                    |
-| `npm test`              | Run Phase 7–9 regression tests                  |
+| `npm test`              | Run backend regression tests                    |
 | `npm run clear`         | Reset the database (`dbresetScript.ts`)        |
 | `npm run seed:admin`    | Seed an admin user                             |
 | `npm run test:metrics`  | Exercise the metrics pipeline                  |
 | `npm run test:bhash`    | bcrypt sanity check                            |
+| `npm run demo:client-auth` | Run the interactive end-user auth demo      |
 
 ## REST API overview
 
@@ -69,7 +70,27 @@ All routes are prefixed by `/api/v1`. The API is grouped into four tag areas doc
 
 ### API keys
 
-`x-api-key` requests authenticate against a bcrypt-hashed key. The controller generates a plaintext key (prefixed `tk_`), the schema hashes it before persistence, and the middleware narrows lookup by the 8-char prefix then `bcrypt.compare`s for verification. Keys carry `scopes` (READ / WRITE / DELETE / ADMIN) and an optional allowed-IP whitelist.
+`x-api-key` values use the `tk_<env>_<publicId>_<secret>` format. Authrix stores the public ID and an HMAC-SHA-256 of the high-entropy secret, keyed by `API_KEY_PEPPER`; the complete key is shown only when created. Requests are looked up by public ID and checked with a constant-time comparison. Keys carry scopes and an optional allowed-IP whitelist.
+
+## Security model
+
+Client end-user access tokens are short-lived (15 minutes) JWTs scoped to a tenant and session. Opaque refresh tokens are stored as SHA-256 hashes, rotated on use, and reuse of a previous token revokes that token family. Passwords and OTPs are bcrypt-hashed; a successful OTP is consumed once. Five failed OTP checks trigger an atomic Redis lockout for 15 minutes. Redis-backed route limits add further controls, including client login (8 failed attempts per 10 minutes per API key and email), OTP generation (3 per 10 minutes), OTP verification (5 failed attempts per 10 minutes), and general client API traffic (200 requests per 15 minutes per API key).
+
+TOTP secrets and tenant-provided PostgreSQL URLs are encrypted with AES-256-GCM using `TOTP_ENC_KEY`. API-key secrets use HMAC-SHA-256 with `API_KEY_PEPPER`; passwords and OTPs use bcrypt; refresh-token values are stored as SHA-256 hashes. Do not commit real values for these keys, share them, or reuse the sample placeholders.
+
+Configured TTLs are 24 hours for raw API request metrics, 72 hours for 5-minute rollups, 7 days for hourly rollups, and 180 days for daily rollups. MongoDB applies TTL cleanup asynchronously. Stored event IP addresses are truncated to IPv4 `/24` or IPv6 `/48`; raw request user-agent strings are limited to 200 characters.
+
+These controls reduce risks such as password guessing, stolen refresh-token replay, cross-tenant token use, and API-key database disclosure. They do not protect accounts after application secrets or a live API key are compromised, replace backups and monitoring, or guarantee that every vulnerability has been found. Authrix has not had an independent third-party security audit. Tenant database changes do not migrate existing records automatically; migrate data deliberately before switching stores.
+
+### Run the client-auth demo
+
+Use a fresh email address, a tenant API key, and a test tenant whose API key is permitted to call client-auth endpoints. Copy `.env.example` to `.env`, replace only the local demo placeholders with your own test values, and keep `.env` out of version control and logs. Start the backend, then run:
+
+```bash
+npm run demo:client-auth
+```
+
+The script registers the end user, prompts for the OTP delivered by email, verifies the email, logs in, verifies the access token, rotates the refresh token, and logs out. It reads credentials from environment variables and does not print tokens or key values. Use an account you can safely remove; registration/verification may update an existing unverified account with the same email.
 
 ### Client end-user sessions
 

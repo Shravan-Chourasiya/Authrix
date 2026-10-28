@@ -2,6 +2,7 @@ import { type Request, type Response, type NextFunction, type RequestHandler } f
 import type { StatusClass } from "../modules/metrics/types/rawEvent.type.js";
 import type { SecurityEventModel } from "../modules/siteadmin/models/securityEvent.type.js";
 import { logger } from "../utils/logger.utils.js";
+import { truncateIpAddress } from "../utils/ipPrivacy.utils.js";
 
 // Status-class helper mirrored from metricsCollector (kept local — importing
 // across feature boundaries for a two-line fn isn't worth the coupling).
@@ -74,6 +75,7 @@ export function createSecurityMetricsMiddleware(
 
 			const hrDiff = process.hrtime(req._reqStartAt);
 			const durationMs = Math.round(hrDiff[0] * 1_000 + hrDiff[1] / 1_000_000);
+			const storedIp = req.ip ? truncateIpAddress(req.ip) : undefined;
 
 			securityEventModel
 				.create({
@@ -84,7 +86,7 @@ export function createSecurityMetricsMiddleware(
 					statusClass:    toStatusClass(statusCode),
 					durationMs,
 					...(errorCode && { error: errorCode }),
-					...(req.ip && { ip: req.ip }),
+					...(storedIp && { ip: storedIp }),
 				})
 				.catch((err: unknown) => {
 					const e = err as { message?: string; stack?: string };

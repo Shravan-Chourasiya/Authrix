@@ -1,212 +1,284 @@
-// services/otp.service.ts
 import bcrypt from "bcryptjs";
 import { redisClient } from "../configs/redis.init.js";
-import { logger } from "../utils/logger.utils.js";
 
 interface PendingOTP {
 	otpHash: string;
 	email: string;
-	userId: string | undefined;
+	userId?: string;
 	purpose: string;
-	newValue: string|undefined;
-	attemptsLeft: number;
-	failedAttempts: number;
-	createdAt: number;
+	newValue?: string;
 	expiresAt: number;
+	attemptsLeft?: number;
+	failedAttempts?: number;
+	createdAt?: number;
 }
 
+interface OtpRedisClient {
+	get(key: string): Promise<string | null>;
+	setex(key: string, seconds: number, value: string): Promise<unknown>;
+	del(...keys: string[]): Promise<number>;
+	exists(key: string): Promise<number>;
+	eval(
+		script: string,
+		numberOfKeys: number,
+		...args: (string | number)[]
+	): Promise<unknown>;
+}
 
-export const otpService = {
-	/**
-	 * Store OTP in Redis
-	 * @param email - User email
-	 * @param otp - Plain OTP (will be hashed)
-	 * @param purpose - OTP purpose
-	 * @param userId - Optional user ID
-	 * @param ttl - Time to live in seconds (default: 600 = 10 min)
-	 */
-	async storeOTP(
-		email: string,
-		otp: string,
-		purpose: string,
-		userId?: string,
-		newValue?: string,
-		ttl: number = 600,
-		keyPrefix: string = "otp:",
-	): Promise<{ success: boolean; message?: string }> {
-		const otpExists = await this.otpExists(email, purpose, keyPrefix);
-		if (otpExists) {
-			await this.invalidateOTP(email, purpose, keyPrefix);
+const APPLY_FAILED_ATTEMPT_SCRIPT = `
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then
+	return {-1, 0}
+end
+if redis.call("EXISTS", KEYS[3]) == 1 then
+	return {redis.call("GET", KEYS[2]) or 0, 1}
+end
+local attempts = redis.call("INCR", KEYS[2])
+if attempts == 1 then
+	redis.call("EXPIRE", KEYS[2], ARGV[2])
+end
+if attempts >= tonumber(ARGV[3]) then
+	redis.call("SET", KEYS[3], "1", "EX", ARGV[4], "NX")
+	return {attempts, 1}
+end
+return {attempts, 0}
+`;
+
+const CONSUME_VERIFIED_OTP_SCRIPT = `
+if redis.call("EXISTS", KEYS[3]) == 1 then
+	return 0
+end
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then
+	return 0
+end
+redis.call("DEL", KEYS[1], KEYS[2])
+return 1
+`;
+
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_WINDOW_SECONDS = 15 * 60;
+
+function getOTPKey(email: string, purpose: string, keyPrefix: string): string {
+	return `${keyPrefix}${email.toLowerCase()}:${purpose}`;
+}
+
+function getAttemptKey(otpKey: string): string {
+	return `${otpKey}:attempts`;
+}
+
+function getLockoutKey(otpKey: string): string {
+	return `${otpKey}:lockout`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseOTPData(rawData: string): PendingOTP | null {
+	try {
+		const parsed: unknown = JSON.parse(rawData);
+		if (
+			!isRecord(parsed) ||
+			typeof parsed.otpHash !== "string" ||
+			typeof parsed.email !== "string" ||
+			typeof parsed.purpose !== "string" ||
+			typeof parsed.expiresAt !== "number"
+		) {
+			return null;
 		}
-		const otpHash = await bcrypt.hash(otp, 12);
-		const key = `${keyPrefix}${email.toLowerCase()}:${purpose}`;
-
-		const data: PendingOTP = {
-			otpHash,
-			email: email.toLowerCase(),
-			userId,
-			purpose,
-			newValue,
-			attemptsLeft: 5,
-			failedAttempts: 0,
-			createdAt: Date.now(),
-			expiresAt: Date.now() + ttl * 1000,
+		return {
+			otpHash: parsed.otpHash,
+			email: parsed.email,
+			purpose: parsed.purpose,
+			expiresAt: parsed.expiresAt,
+			...(typeof parsed.userId === "string" && { userId: parsed.userId }),
+			...(typeof parsed.newValue === "string" && {
+				newValue: parsed.newValue,
+			}),
+			...(typeof parsed.attemptsLeft === "number" && {
+				attemptsLeft: parsed.attemptsLeft,
+			}),
+			...(typeof parsed.failedAttempts === "number" && {
+				failedAttempts: parsed.failedAttempts,
+			}),
+			...(typeof parsed.createdAt === "number" && {
+				createdAt: parsed.createdAt,
+			}),
 		};
-		// Store in Redis with TTL
-		await redisClient.setex(key, ttl, JSON.stringify(data));
-		return { success: true };
-	},
+	} catch {
+		return null;
+	}
+}
 
-	/**
-	 * Verify OTP from Redis
-	 * @param email - User email
-	 * @param otp - Plain OTP provided by user
-	 * @param purpose - OTP purpose
-	 * @returns Object with success status and message
-	 */
-	async verifyOTP(
-		email: string,
-		otp: string,
-		purpose: string,
-		keyPrefix: string = "otp:",
-	): Promise<{ success: boolean; message: string; userId?: string; newValue?: string }> {
-		const key = `${keyPrefix}${email.toLowerCase()}:${purpose}`;
-		const rawData = await redisClient.get(key);
-		if (!rawData) {
-			return { success: false, message: "OTP not found or expired" };
-		}
-		let otpData: PendingOTP;
-		try {
-			const parsed = JSON.parse(rawData) as Record<string, unknown>;
-			if (
-				typeof parsed.otpHash !== "string" ||
-				typeof parsed.attemptsLeft !== "number" ||
-				typeof parsed.failedAttempts !== "number" ||
-				typeof parsed.expiresAt !== "number" ||
-				typeof parsed.createdAt !== "number"
-			) {
-				await redisClient.del(key);
-				return { success: false, message: "OTP data corrupted" };
+export function createOtpService(redis: OtpRedisClient) {
+	return {
+		async storeOTP(
+			email: string,
+			otp: string,
+			purpose: string,
+			userId?: string,
+			newValue?: string,
+			ttl = 600,
+			keyPrefix = "otp:",
+		): Promise<{ success: boolean; message?: string }> {
+			const key = getOTPKey(email, purpose, keyPrefix);
+			if (await redis.exists(key)) {
+				await redis.del(key, getAttemptKey(key));
 			}
-			otpData = parsed as unknown as PendingOTP;
-		} catch {
-			await redisClient.del(key);
-			return { success: false, message: "OTP data corrupted" };
-		}
-		if (!otpData) {
-			await redisClient.del(key);
-			return {
-				success: false,
-				message: "OTP expired",
+			const otpHash = await bcrypt.hash(otp, 12);
+			const data: PendingOTP = {
+				otpHash,
+				email: email.toLowerCase(),
+				purpose,
+				expiresAt: Date.now() + ttl * 1000,
+				...(userId !== undefined && { userId }),
+				...(newValue !== undefined && { newValue }),
 			};
-		}
+			await redis.setex(key, ttl, JSON.stringify(data));
+			return { success: true };
+		},
 
-		// Check if rate limited (3+ failed attempts in last minute)
-		if (otpData.failedAttempts >= 3) {
-			const timeSinceCreation = Date.now() - otpData.createdAt;
-			if (timeSinceCreation < 60000) {
+		async verifyOTP(
+			email: string,
+			otp: string,
+			purpose: string,
+			keyPrefix = "otp:",
+		): Promise<{
+			success: boolean;
+			message: string;
+			userId?: string;
+			newValue?: string;
+		}> {
+			const key = getOTPKey(email, purpose, keyPrefix);
+			const attemptsKey = getAttemptKey(key);
+			const lockoutKey = getLockoutKey(key);
+			if (await redis.exists(lockoutKey)) {
 				return {
 					success: false,
 					message: "Too many failed attempts. Please try again later.",
 				};
 			}
-		}
 
-		// Check attempts left
-		if (otpData.attemptsLeft <= 0) {
-			await redisClient.del(key);
-			return {
-				success: false,
-				message: "Maximum attempts exceeded",
-			};
-		}
+			const rawData = await redis.get(key);
+			if (!rawData) {
+				return { success: false, message: "OTP not found or expired" };
+			}
+			const otpData = parseOTPData(rawData);
+			if (!otpData) {
+				await redis.del(key, attemptsKey);
+				return { success: false, message: "OTP data corrupted" };
+			}
+			if (otpData.expiresAt <= Date.now()) {
+				await redis.del(key, attemptsKey);
+				return { success: false, message: "OTP not found or expired" };
+			}
 
-		// Verify OTP
-		const isValid = await bcrypt.compare(otp, otpData.otpHash);
-
-		if (!isValid) {
-			// Decrement attempts and update
-			otpData.attemptsLeft -= 1;
-			otpData.failedAttempts += 1;
-
-			if (otpData.attemptsLeft <= 0) {
-				await redisClient.del(key);
+			const isValid = await bcrypt.compare(otp, otpData.otpHash);
+			if (!isValid) {
+				const remainingTTL = Math.max(
+					1,
+					Math.ceil((otpData.expiresAt - Date.now()) / 1000),
+				);
+				const result = await redis.eval(
+					APPLY_FAILED_ATTEMPT_SCRIPT,
+					3,
+					key,
+					attemptsKey,
+					lockoutKey,
+					rawData,
+					remainingTTL,
+					MAX_FAILED_ATTEMPTS,
+					LOCKOUT_WINDOW_SECONDS,
+				);
+				if (
+					!Array.isArray(result) ||
+					result.length !== 2 ||
+					typeof result[0] !== "number" ||
+					typeof result[1] !== "number"
+				) {
+					throw new Error("Unexpected Redis OTP attempt script result");
+				}
+				const [failedAttempts, locked] = result;
+				if (failedAttempts < 0) {
+					return { success: false, message: "OTP not found or expired" };
+				}
+				if (locked === 1) {
+					return {
+						success: false,
+						message: "Too many failed attempts. Please try again later.",
+					};
+				}
 				return {
 					success: false,
-					message: "Invalid OTP. Maximum attempts exceeded.",
+					message: `Invalid OTP. ${MAX_FAILED_ATTEMPTS - failedAttempts} attempts remaining.`,
 				};
 			}
 
-			// Update Redis with new attempt count
-			const remainingTTL = Math.floor((otpData.expiresAt - Date.now()) / 1000);
-			await redisClient.setex(key, remainingTTL, JSON.stringify(otpData));
-
-			return {
-				success: false,
-				message: `Invalid OTP. ${otpData.attemptsLeft} attempts remaining.`,
-			};
-		}
-		const otpNewValue = otpData.newValue?.toString() || "";
-		// OTP verified successfully - delete from Redis
-		await redisClient.del(key);
-
-		return otpData.userId
-			? {
-				success: true,
-				message: "OTP verified successfully",
-				userId: otpData.userId,
-				newValue: otpNewValue,
+			const consumed = await redis.eval(
+				CONSUME_VERIFIED_OTP_SCRIPT,
+				3,
+				key,
+				attemptsKey,
+				lockoutKey,
+				rawData,
+			);
+			if (consumed !== 1) {
+				return {
+					success: false,
+					message: (await redis.exists(lockoutKey))
+						? "Too many failed attempts. Please try again later."
+						: "OTP not found or expired",
+				};
 			}
-			: {
+			return {
 				success: true,
 				message: "OTP verified successfully",
-				newValue: otpNewValue,
+				...(otpData.userId !== undefined && { userId: otpData.userId }),
+				newValue: otpData.newValue?.toString() || "",
 			};
-	},
+		},
 
-	/**
-	 * Check if OTP exists for email and purpose
-	 */
-	async otpExists(email: string, purpose: string, keyPrefix: string = "otp:"): Promise<boolean> {
-		const key = `${keyPrefix}${email.toLowerCase()}:${purpose}`;
-		const exists = await redisClient.exists(key);
-		return exists === 1;
-	},
+		async otpExists(
+			email: string,
+			purpose: string,
+			keyPrefix = "otp:",
+		): Promise<boolean> {
+			return (
+				(await redis.exists(getOTPKey(email, purpose, keyPrefix))) === 1
+			);
+		},
 
-	/**
-	 * Get remaining attempts for OTP
-	 */
-	async getRemainingAttempts(
-		email: string,
-		purpose: string,
-		keyPrefix: string = "otp:",
-	): Promise<number | null> {
-		const key = `${keyPrefix}${email.toLowerCase()}:${purpose}`;
-		const data = await redisClient.get(key);
+		async getRemainingAttempts(
+			email: string,
+			purpose: string,
+			keyPrefix = "otp:",
+		): Promise<number | null> {
+			const otpKey = getOTPKey(email, purpose, keyPrefix);
+			const count = await redis.get(getAttemptKey(otpKey));
+			return count === null
+				? (await redis.exists(otpKey))
+					? MAX_FAILED_ATTEMPTS
+					: null
+				: Math.max(0, MAX_FAILED_ATTEMPTS - Number(count));
+		},
 
-		if (!data) {return null};
-        
-		const otpData: PendingOTP = JSON.parse(data);
-		return otpData.attemptsLeft;
-	},
+		async invalidateOTP(
+			email: string,
+			purpose: string,
+			keyPrefix = "otp:",
+		): Promise<void> {
+			const key = getOTPKey(email, purpose, keyPrefix);
+			await redis.del(key, getAttemptKey(key));
+		},
 
-	/**
-	 * Invalidate OTP (delete from Redis)
-	 */
-	async invalidateOTP(email: string, purpose: string, keyPrefix: string = "otp:"): Promise<void> {
-		const key = `${keyPrefix}${email.toLowerCase()}:${purpose}`;
-		await redisClient.del(key);
-	},
+		async getOTPData(
+			email: string,
+			purpose: string,
+			keyPrefix = "otp:",
+		): Promise<PendingOTP | null> {
+			const rawData = await redis.get(getOTPKey(email, purpose, keyPrefix));
+			return rawData ? parseOTPData(rawData) : null;
+		},
+	};
+}
 
-	/**
-	 * Get OTP data (for debugging or additional checks)
-	 */
-	async getOTPData(email: string, purpose: string, keyPrefix: string = "otp:"): Promise<PendingOTP | null> {
-		const key = `${keyPrefix}${email.toLowerCase()}:${purpose}`;
-		const data = await redisClient.get(key);
-
-		if (!data){ return null};
-
-		return JSON.parse(data);
-	},
-};
+export const otpService = createOtpService(redisClient);

@@ -1035,6 +1035,53 @@ paths:
         '404':
           description: User not found in this tenant
 
+  /api/v1/client/admin/database/postgres:
+    post:
+      tags: [Client Admin]
+      summary: Configure a Pro tenant PostgreSQL database
+      description: Requires an API key and an owner session belonging to that key. The URL is tested before it is encrypted and saved; the URL is never returned. This changes storage routing but does not migrate existing user records.
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [connectionString]
+              properties:
+                connectionString:
+                  type: string
+                  format: uri
+                  minLength: 1
+                  maxLength: 2048
+                  description: PostgreSQL URL whose host resolves only to public IPv4 addresses and supports verified TLS.
+      responses:
+        '200':
+          description: Connection tested and encrypted URL saved; the response contains no connection URL
+        '400':
+          description: Invalid URL or connection test failed
+        '403':
+          description: Active Pro subscription or owner session is required
+        '404':
+          description: Tenant owner account not found
+    delete:
+      tags: [Client Admin]
+      summary: Remove a Pro tenant PostgreSQL database configuration
+      description: Requires an API key and an owner session belonging to that key. The tenant returns to dedicated MongoDB storage; existing PostgreSQL records are not migrated.
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      responses:
+        '200':
+          description: PostgreSQL configuration removed; MongoDB storage will be selected
+        '403':
+          description: Owner session does not own the API key
+        '404':
+          description: Tenant owner account not found
+
   /api/v1/is-user:
     get:
       tags: [General]

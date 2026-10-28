@@ -6,7 +6,7 @@ import type {
 import { METRICS_CONSTANTS } from "../../../constants.js";
 
 // ─── TTL ──────────────────────────────────────────────────────────────────────
-// Raw events are high-volume; retain for 90 days then let MongoDB purge them.
+// Raw events are high-volume; retain for 24 hours then let MongoDB purge them.
 // Rollup buckets (Phase 3+) carry the long-term history.
 const { RAW_EVENT_TTL_SECONDS, USER_AGENT_MAX_LENGTH, ERROR_LABEL_MAX_LENGTH } =
 	METRICS_CONSTANTS;

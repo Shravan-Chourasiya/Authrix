@@ -2,6 +2,7 @@ import { type Request, type Response, type NextFunction, type RequestHandler } f
 import type { StatusClass } from "../modules/metrics/types/rawEvent.type.js";
 import type { RawAdminEventModel, AdminRole } from "../modules/siteadmin/models/adminEvent.type.js";
 import { logger } from "../utils/logger.utils.js";
+import { truncateIpAddress } from "../utils/ipPrivacy.utils.js";
 
 // Status-class helper mirrored from metricsCollector (kept local — importing
 // across feature boundaries for a two-line fn isn't worth the coupling).
@@ -61,6 +62,7 @@ export function createAdminMetricsMiddleware(
 
 			const hrDiff = process.hrtime(req._reqStartAt);
 			const durationMs = Math.round(hrDiff[0] * 1_000 + hrDiff[1] / 1_000_000);
+			const storedIp = req.ip ? truncateIpAddress(req.ip) : undefined;
 
 			adminEventModel
 				.create({
@@ -73,7 +75,7 @@ export function createAdminMetricsMiddleware(
 					statusClass:    event.statusClass,
 					durationMs,
 					...(event.errorCode && { error: event.errorCode }),
-					...(req.ip && { ip: req.ip }),
+					...(storedIp && { ip: storedIp }),
 					...(req._adminTargetUserId && {
 						targetUserId: req._adminTargetUserId,
 					}),

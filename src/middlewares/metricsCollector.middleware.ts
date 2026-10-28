@@ -2,6 +2,7 @@ import { type Request, type Response, type NextFunction, type RequestHandler } f
 import type { RawEventModel, StatusClass } from "../modules/metrics/types/rawEvent.type.js";
 import { METRICS_CONSTANTS } from "../constants.js";
 import { logger } from "../utils/logger.utils.js";
+import { truncateIpAddress } from "../utils/ipPrivacy.utils.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -85,6 +86,7 @@ export function createMetricsMiddleware(rawEventModel: RawEventModel): RequestHa
 			const durationMs = Math.round(hrDiff[0] * 1_000 + hrDiff[1] / 1_000_000);
 
 			const rawUserAgent = req.headers["user-agent"];
+			const storedIp = req.ip ? truncateIpAddress(req.ip) : undefined;
 
 			rawEventModel
 				.create({
@@ -99,7 +101,7 @@ export function createMetricsMiddleware(rawEventModel: RawEventModel): RequestHa
 					durationMs,
 					...(event.errorCode && { error: event.errorCode }),
 					...(rawUserAgent && { userAgent: rawUserAgent.substring(0, METRICS_CONSTANTS.USER_AGENT_MAX_LENGTH) }),
-					...(req.ip       && { ip: req.ip }),
+					...(storedIp && { ip: storedIp }),
 				})
 				.catch((err: unknown) => {
 					// Structured visibility on write failure. Never blocks or

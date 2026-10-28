@@ -4,13 +4,14 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "tsx --test src/modules/clientauth/controllers/clientAdmin.phase7.test.ts src/modules/clientauth/controllers/clientSession.phase8.test.ts src/modules/clientauth/stores/tenantStore.phase11.test.ts src/modules/auth/controllers/subscription.phase9.test.ts src/modules/siteadmin/controllers/users.phase10.test.ts",
+    "test": "tsx --test src/modules/clientauth/controllers/clientAdmin.phase7.test.ts src/modules/clientauth/controllers/clientSession.phase8.test.ts src/modules/clientauth/stores/tenantStore.phase11.test.ts src/modules/auth/controllers/subscription.phase9.test.ts src/modules/siteadmin/controllers/users.phase10.test.ts src/services/redisotp.phase12.test.ts src/middlewares/metricsCollector.phase12.test.ts",
     "dev": "tsx watch server.ts",
     "start": "node dist/server.js",
     "clear": "tsx dbresetScript.ts",
     "seed:admin": "tsx src/scripts/seedAdmin.ts",
     "test:metrics": "tsx scripts/testMetrics.ts",
     "test:bhash": "tsx scripts/bcrypt.ts",
+    "demo:client-auth": "tsx demo/clientAuthDemo.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "lint": "eslint . --ext .ts"
