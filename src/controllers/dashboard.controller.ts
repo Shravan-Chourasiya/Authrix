@@ -5,7 +5,6 @@ import { config } from "../configs/app.config.js";
 import { standardResponse } from "../utils/apiResponse.utils.js";
 import { UserStaticMethods } from "../types/mongoModels/user.type.js";
 import { ApiKeyStaticMethods } from "../types/mongoModels/apikeys.type.js";
-import { ClientUserStaticMethods } from "../modules/clientauth/types/userMongo.type.js";
 import {
 	IRollupBucket,
 } from "../modules/metrics/types/rollupData.type.js";
@@ -98,7 +97,6 @@ function parseTimeRange(
 type ControllerDeps = {
 	userModel: UserStaticMethods;
 	apiKeyModel: ApiKeyStaticMethods;
-	clientUserModel: ClientUserStaticMethods;
 	Rollup5m: Model<IRollupBucket>;
 	Rollup1h: Model<IRollupBucket>;
 	Rollup1d: Model<IRollupBucket>;

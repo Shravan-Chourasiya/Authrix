@@ -4,12 +4,16 @@ import type * as z from "zod";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import { otpService } from "../../../services/redisotp.service.js";
 import { clientUserUtils } from "../utils/clientUserUtils.js";
+import type { UpdatePatch } from "../utils/clientUserUtils.js";
 import {
 	AUTH_CONSTANTS,
 	CLIENT_OTP_PURPOSES,
 	CLIENT_REDIS_PREFIXES,
 } from "../../../constants.js";
-import type { ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type {
+	TenantStore,
+	TenantUserMutation,
+} from "../types/tenantStore.type.js";
 import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
 import type { ClientAuthenticatedRequest } from "../middlewares/clientAccessToken.middleware.js";
 import type {
@@ -42,7 +46,14 @@ import {
 } from "../utils/clientSessionTokens.utils.js";
 
 type RequestWithApiOwner = Request & { apiOwnerId?: string };
-type UserModel = ClientUserStaticMethods;
+type UserModel = TenantStore;
+
+function toTenantMutation(patch: UpdatePatch): TenantUserMutation {
+	return {
+		...(patch.$set ? { set: patch.$set } : {}),
+		...(patch.$unset ? { unset: Object.keys(patch.$unset) } : {}),
+	};
+}
 
 // ─── Register ─────────────────────────────────────────────────────────────────
 
@@ -75,10 +86,9 @@ export async function registerController(
 			// Overwrite the stored password hash so a pre-hijack attacker's
 			// password can't be used after the real owner verifies the email.
 			const newHash = await clientUserUtils.hashPassword(password);
-			await userModel.findOneAndUpdate(
-				{ clientId, _id: existingVerified._id },
-				{ $set: { passwordHash: newHash } },
-			);
+			await userModel.updateUser(clientId, existingVerified._id, {
+				set: { passwordHash: newHash },
+			});
 			const result = await sendAndStoreOTP(
 				clientId,
 				email,
@@ -106,8 +116,7 @@ export async function registerController(
 
 		const passwordHash = await clientUserUtils.hashPassword(password);
 
-		const doc = await userModel.create({
-			clientId,
+		const doc = await userModel.createUser(clientId, {
 			email: email.toLowerCase().trim(),
 			passwordHash,
 			username: username?.toLowerCase(),
@@ -130,7 +139,7 @@ export async function registerController(
 		);
 
 		if (!result.success) {
-			await userModel.deleteOne({ _id: doc._id });
+			await userModel.deleteUser(clientId, doc._id);
 			return res.status(200).json(
 				standardResponse(
 					true,
@@ -182,9 +191,9 @@ export async function loginController(
 
 		// CUSR-M1: fetch user; run a dummy bcrypt compare when the user is not
 		// found so the response timing is identical (prevents enumeration).
-		const user = await userModel
-			.findByEmail(clientId, email)
-			.select("+passwordHash");
+		const user = await userModel.findByEmail(clientId, email, {
+			includeSecrets: true,
+		});
 		const DUMMY_HASH =
 			"$2b$12$invalidhashfortimingprotectiononly000000000000000000000";
 		const hashToCompare = user?.passwordHash ?? DUMMY_HASH;
@@ -209,20 +218,20 @@ export async function loginController(
 		if (!user || !isPasswordValid) {
 			// AUTH-H3: atomic $inc so parallel guesses don't under-count.
 			if (user) {
-				const updated = await userModel.findOneAndUpdate(
-					{ clientId, _id: user._id },
-					{
-						$inc: { failedLoginAttempts: 1 },
-						$set: { lastFailedLoginAt: new Date() },
-					},
-					{ new: true },
-				);
+				const updated = await userModel.updateUser(clientId, user._id, {
+					increment: { failedLoginAttempts: 1 },
+					set: { lastFailedLoginAt: new Date() },
+				});
 				if (updated) {
 					const lockPatch = clientUserUtils.buildLockEscalationPatch(
 						updated.failedLoginAttempts,
 					);
 					if (lockPatch) {
-						await userModel.updateOne({ clientId, _id: user._id }, lockPatch);
+						await userModel.updateUser(
+							clientId,
+							user._id,
+							toTenantMutation(lockPatch),
+						);
 					}
 				}
 			}
@@ -272,9 +281,12 @@ export async function loginController(
 		}
 
 		// Successful login — reset failed-login counter atomically.
-		await userModel.findOneAndUpdate(
-			{ clientId, _id: user._id },
-			clientUserUtils.buildLoginSuccessPatch(req.ip ?? "unknown"),
+		await userModel.updateUser(
+			clientId,
+			user._id,
+			toTenantMutation(
+				clientUserUtils.buildLoginSuccessPatch(req.ip ?? "unknown"),
+			),
 		);
 
 		const familyId = crypto.randomBytes(16).toString("hex");
@@ -373,9 +385,10 @@ export async function verifyOTPController(
 						.json(standardResponse(false, "Invalid or expired verification code"));
 				}
 
-				await userModel.findOneAndUpdate(
-					{ clientId, _id: user._id },
-					clientUserUtils.buildVerifyEmailPatch(),
+				await userModel.updateUser(
+					clientId,
+					user._id,
+					toTenantMutation(clientUserUtils.buildVerifyEmailPatch()),
 				);
 
 				return res
@@ -395,9 +408,11 @@ export async function verifyOTPController(
 					return res.status(401).json(standardResponse(false, "Unauthorized"));
 				}
 				const { otp }: z.infer<typeof VerifyCurrentEmailSchema> = req.body;
-				const user = await userModel
-					.findByDocId(clientId, authenticatedUserId)
-					.select("+passwordHash");
+				const user = await userModel.findById(
+					clientId,
+					authenticatedUserId,
+					{ includeSecrets: true },
+				);
 				if (!user) {
 					return res.status(401).json(standardResponse(false, "Unauthorized"));
 				}
@@ -465,7 +480,7 @@ export async function verifyOTPController(
 						.json(standardResponse(false, "Invalid or expired verification code"));
 				}
 
-				const user = await userModel.findByDocId(clientId, authenticatedUserId);
+				const user = await userModel.findById(clientId, authenticatedUserId);
 				if (!user) {
 					return res
 						.status(400)
@@ -479,10 +494,9 @@ export async function verifyOTPController(
 						.json(standardResponse(false, "Email already in use"));
 				}
 
-				await userModel.findOneAndUpdate(
-					{ clientId, _id: user._id },
-					{ $set: { email: newEmail.toLowerCase().trim() } },
-				);
+				await userModel.updateUser(clientId, user._id, {
+					set: { email: newEmail.toLowerCase().trim() },
+				});
 
 				return res
 					.status(200)
@@ -497,9 +511,9 @@ export async function verifyOTPController(
 					newPassword,
 				}: z.infer<typeof VerifyForgotPasswordSchema> = req.body;
 
-				const user = await userModel
-					.findByEmail(clientId, email)
-					.select("+passwordHash +lastPassword");
+				const user = await userModel.findByEmail(clientId, email, {
+					includeSecrets: true,
+				});
 				if (!user) {
 					return res
 						.status(400)
@@ -540,9 +554,15 @@ export async function verifyOTPController(
 				}
 
 				const newHash = await clientUserUtils.hashPassword(newPassword);
-				await userModel.findOneAndUpdate(
-					{ clientId, _id: user._id },
-					clientUserUtils.buildPasswordChangePatch(newHash, user.passwordHash),
+				await userModel.updateUser(
+					clientId,
+					user._id,
+					toTenantMutation(
+						clientUserUtils.buildPasswordChangePatch(
+							newHash,
+							user.passwordHash,
+						),
+					),
 				);
 				await clientSessionModel.deleteMany({
 					clientId,
@@ -569,9 +589,11 @@ export async function verifyOTPController(
 					return res.status(401).json(standardResponse(false, "Unauthorized"));
 				}
 
-				const user = await userModel
-					.findByDocId(clientId, authenticatedUserId)
-					.select("+passwordHash +lastPassword");
+				const user = await userModel.findById(
+					clientId,
+					authenticatedUserId,
+					{ includeSecrets: true },
+				);
 				if (!user) {
 					return res
 						.status(401)
@@ -613,9 +635,15 @@ export async function verifyOTPController(
 				}
 
 				const newHash = await clientUserUtils.hashPassword(newPassword);
-				await userModel.findOneAndUpdate(
-					{ clientId, _id: user._id },
-					clientUserUtils.buildPasswordChangePatch(newHash, user.passwordHash),
+				await userModel.updateUser(
+					clientId,
+					user._id,
+					toTenantMutation(
+						clientUserUtils.buildPasswordChangePatch(
+							newHash,
+							user.passwordHash,
+						),
+					),
 				);
 				await clientSessionModel.deleteMany({
 					clientId,
@@ -658,9 +686,12 @@ export async function verifyOTPController(
 						.json(standardResponse(false, "Invalid or expired recovery code"));
 				}
 
-				await userModel.findOneAndUpdate(
-					{ clientId, _id: user._id },
-					clientUserUtils.buildRestorePatch(user.emailVerified),
+				await userModel.updateUser(
+					clientId,
+					user._id,
+					toTenantMutation(
+						clientUserUtils.buildRestorePatch(user.emailVerified),
+					),
 				);
 
 				return res
@@ -698,9 +729,9 @@ export async function initiateEmailUpdateController(
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
-		const user = await userModel
-			.findByDocId(clientId, userId)
-			.select("+passwordHash");
+		const user = await userModel.findById(clientId, userId, {
+			includeSecrets: true,
+		});
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
 		}
@@ -831,9 +862,9 @@ export async function initiateUpdatePasswordController(
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
-		const user = await userModel
-			.findByDocId(clientId, userId)
-			.select("+passwordHash");
+		const user = await userModel.findById(clientId, userId, {
+			includeSecrets: true,
+		});
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
 		}
@@ -899,15 +930,14 @@ export async function updateUsernameController(
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
-		const user = await userModel.findByDocId(clientId, userId);
+		const user = await userModel.findById(clientId, userId);
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
 		}
 
-		await userModel.findOneAndUpdate(
-			{ clientId, _id: userId },
-			{ $set: { username: newUsername.toLowerCase() } },
-		);
+		await userModel.updateUser(clientId, userId, {
+			set: { username: newUsername.toLowerCase() },
+		});
 
 		return res
 			.status(200)
@@ -957,7 +987,7 @@ export async function resendOTPController(
 					),
 				);
 		const user = req.clientUserId
-			? await userModel.findByDocId(clientId, req.clientUserId)
+			? await userModel.findById(clientId, req.clientUserId)
 			: await userModel.findByEmail(clientId, email);
 		if (!user) {
 			if (isGenericPublicPurpose) return genericResponse();
@@ -1046,9 +1076,9 @@ export async function deleteAccountController(
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
-		const user = await userModel
-			.findByDocId(clientId, userId)
-			.select("+passwordHash");
+		const user = await userModel.findById(clientId, userId, {
+			includeSecrets: true,
+		});
 		if (!user) {
 			return res.status(404).json(standardResponse(false, "User not found"));
 		}
@@ -1077,9 +1107,10 @@ export async function deleteAccountController(
 				);
 		}
 
-		await userModel.findOneAndUpdate(
-			{ clientId, _id: userId },
-			clientUserUtils.buildSoftDeletePatch(),
+		await userModel.updateUser(
+			clientId,
+			userId,
+			toTenantMutation(clientUserUtils.buildSoftDeletePatch()),
 		);
 		await clientSessionModel.deleteMany({ clientId, userId: user._id });
 

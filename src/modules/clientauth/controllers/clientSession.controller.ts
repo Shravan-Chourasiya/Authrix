@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
-import type { ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type { TenantStore } from "../types/tenantStore.type.js";
 import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
 import type { ClientAuthenticatedRequest } from "../middlewares/clientAccessToken.middleware.js";
 import {
@@ -39,7 +39,7 @@ export async function refreshClientSessionController(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
@@ -57,14 +57,13 @@ export async function refreshClientSessionController(
 		});
 		if (result.status !== "rotated") return invalidSessionResponse(res);
 
-		const user = await clientUserModel.findOne({
-			clientId,
-			_id: result.session.userId,
-			emailVerified: true,
-			status: "active",
-			isDeleted: false,
-		});
-		if (!user) {
+		const user = await tenantStore.findById(clientId, result.session.userId);
+		if (
+			!user ||
+			!user.emailVerified ||
+			user.status !== "active" ||
+			user.isDeleted
+		) {
 			await clientSessionModel.deleteMany({
 				clientId,
 				familyId: result.session.familyId,

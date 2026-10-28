@@ -8,6 +8,7 @@ export type UserType = {
 	status: "active" | "unverified" | "suspended" | "deleted";
 	subscriptionType: "Free" | "Basic" | "Pro";
 	subscriptionExpiryDate: Date;
+	tenantPostgresUriEncrypted?: string;
 	apiKeyCount: number;
 	isVerified: boolean;
 	verifiedAt: Date;

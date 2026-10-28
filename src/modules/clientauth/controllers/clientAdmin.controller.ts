@@ -1,5 +1,4 @@
 import type { NextFunction, Request, Response } from "express";
-import mongoose from "mongoose";
 import z from "zod";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import {
@@ -9,7 +8,8 @@ import {
 	adminSetUserPasswordSchema,
 	adminUserListQuerySchema,
 } from "../../../libs/zod/clientAdmin.zodschema.js";
-import type { ClientUser, ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type { ClientUser } from "../types/userMongo.type.js";
+import type { TenantStore, TenantUserRecord } from "../types/tenantStore.type.js";
 import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
 import { resolveClientId } from "../utils/clientAdminController.utils.js";
 import { clientUserUtils } from "../utils/clientUserUtils.js";
@@ -17,37 +17,19 @@ import { AUTH_CONSTANTS } from "../../../constants.js";
 
 type RequestWithApiOwner = Request & { apiOwnerId?: string };
 
-const ADMIN_USER_PROJECTION =
-	"clientId email username emailVerified authProvider role status profile createdAt updatedAt";
-
-async function getPaginatedUsers(
-	clientUserModel: ClientUserStaticMethods,
-	clientId: string,
-	limit: number,
-	cursor?: string,
-	status?: ClientUser["status"],
-) {
-	const filter = {
-		clientId,
-		...(cursor
-			? { _id: { $gt: new mongoose.Types.ObjectId(cursor) } }
-			: {}),
-		...(status ? { status } : {}),
-	};
-
-	const results = await clientUserModel
-		.find(filter)
-		.select(ADMIN_USER_PROJECTION)
-		.sort({ _id: 1 })
-		.limit(limit + 1)
-		.lean();
-	const hasMore = results.length > limit;
-	const items = hasMore ? results.slice(0, limit) : results;
-	const lastItem = items[items.length - 1];
-
+function toAdminUser(user: TenantUserRecord) {
 	return {
-		items,
-		nextCursor: hasMore && lastItem ? String(lastItem._id) : null,
+		_id: user._id,
+		clientId: user.clientId,
+		email: user.email,
+		...(user.username !== undefined && { username: user.username }),
+		emailVerified: user.emailVerified,
+		authProvider: user.authProvider,
+		role: user.role,
+		status: user.status,
+		profile: user.profile,
+		createdAt: user.createdAt,
+		updatedAt: user.updatedAt,
 	};
 }
 
@@ -55,7 +37,7 @@ export async function getAllUsersList(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 ) {
 	try {
 		const clientId = resolveClientId(req, res);
@@ -72,15 +54,19 @@ export async function getAllUsersList(
 		}
 
 		const { limit, cursor } = parsedQuery.data;
-		const page = await getPaginatedUsers(
-			clientUserModel,
+		const page = await tenantStore.listUsers({
 			clientId,
 			limit,
-			cursor,
-		);
+			...(cursor ? { cursor } : {}),
+		});
 		return res
 			.status(200)
-			.json(standardResponse(true, "Users fetched successfully", page));
+			.json(
+				standardResponse(true, "Users fetched successfully", {
+					...page,
+					items: page.items.map(toAdminUser),
+				}),
+			);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -90,7 +76,7 @@ export async function getFilteredUsersList(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 ) {
 	try {
 		const clientId = resolveClientId(req, res);
@@ -107,16 +93,20 @@ export async function getFilteredUsersList(
 		}
 
 		const { status, limit, cursor } = parsedQuery.data;
-		const page = await getPaginatedUsers(
-			clientUserModel,
+		const page = await tenantStore.listUsers({
 			clientId,
 			limit,
-			cursor,
+			...(cursor ? { cursor } : {}),
 			status,
-		);
+		});
 		return res
 			.status(200)
-			.json(standardResponse(true, "Users fetched successfully", page));
+			.json(
+				standardResponse(true, "Users fetched successfully", {
+					...page,
+					items: page.items.map(toAdminUser),
+				}),
+			);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -126,7 +116,7 @@ export async function modifyUser(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
@@ -134,7 +124,7 @@ export async function modifyUser(
 		const { userNewData }: z.infer<typeof adminModifyUserSchema> = req.body;
 		const clientId = resolveClientId(req, res);
 		if (!clientId) return;
-		if (!userId || !userNewData) {
+		if (typeof userId !== "string" || !userId || !userNewData) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Missing required fields", null));
@@ -155,17 +145,16 @@ export async function modifyUser(
 				"phoneNumber",
 			] as const) {
 				const value = userNewData.profile[field];
-				if (value !== undefined) updates[`profile.${field}`] = value;
+			if (value !== undefined) {
+				updates[`profile.${field}`] =
+					field === "dateOfBirth" ? new Date(value) : value;
+			}
 			}
 		}
 
-		const updatedUser = await clientUserModel
-			.findOneAndUpdate(
-				{ clientId, _id: userId },
-				{ $set: updates },
-				{ new: true, runValidators: true },
-			)
-			.select(ADMIN_USER_PROJECTION);
+		const updatedUser = await tenantStore.updateUser(clientId, userId, {
+			set: updates,
+		});
 		if (!updatedUser) {
 			return res
 				.status(404)
@@ -180,7 +169,13 @@ export async function modifyUser(
 
 		return res
 			.status(200)
-			.json(standardResponse(true, "User updated successfully", updatedUser));
+			.json(
+				standardResponse(
+					true,
+					"User updated successfully",
+					toAdminUser(updatedUser),
+				),
+			);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -190,7 +185,7 @@ export async function addUser(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 ) {
 	try {
 		const { newUserData }: z.infer<typeof adminAddNewUserSchema> = req.body;
@@ -223,8 +218,7 @@ export async function addUser(
 						: {}),
 				}
 			: undefined;
-		const newUserCreated = await clientUserModel.create({
-			clientId,
+		const newUserCreated = await tenantStore.createUser(clientId, {
 			email: newUserData.email,
 			username: newUserData.username,
 			passwordHash: await clientUserUtils.hashPassword(password),
@@ -235,23 +229,15 @@ export async function addUser(
 			status: newUserData.status ?? "active",
 			...(profileData ? { profile: profileData } : {}),
 		});
-		const safeUser = {
-			_id: newUserCreated._id,
-			clientId: newUserCreated.clientId,
-			email: newUserCreated.email,
-			username: newUserCreated.username,
-			emailVerified: newUserCreated.emailVerified,
-			authProvider: newUserCreated.authProvider,
-			role: newUserCreated.role,
-			status: newUserCreated.status,
-			profile: newUserCreated.profile,
-			createdAt: newUserCreated.createdAt,
-			updatedAt: newUserCreated.updatedAt,
-		};
-
 		return res
 			.status(201)
-			.json(standardResponse(true, "User added successfully", safeUser));
+			.json(
+				standardResponse(
+					true,
+					"User added successfully",
+					toAdminUser(newUserCreated),
+				),
+			);
 	} catch (error: unknown) {
 		next(error);
 	}
@@ -261,7 +247,7 @@ export async function setUserPassword(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
@@ -271,15 +257,15 @@ export async function setUserPassword(
 		>;
 		const clientId = resolveClientId(req, res);
 		if (!clientId) return;
-		if (!userId) {
+		if (typeof userId !== "string" || !userId) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "User ID is required", null));
 		}
 
-		const user = await clientUserModel
-			.findOne({ clientId, _id: userId })
-			.select("+passwordHash +lastPassword");
+		const user = await tenantStore.findById(clientId, userId, {
+			includeSecrets: true,
+		});
 		if (!user) {
 			return res
 				.status(404)
@@ -309,26 +295,19 @@ export async function setUserPassword(
 			lastPasswordChangedAt: new Date(),
 			failedLoginAttempts: 0,
 		};
-		const unsetFields: Record<string, string> = {
-			accountLockedUntil: "",
-			lastFailedLoginAt: "",
-		};
+		const unsetFields = ["accountLockedUntil", "lastFailedLoginAt"];
 		if (user.passwordHash) {
 			setFields.lastPassword = user.passwordHash;
 		} else {
-			unsetFields.lastPassword = "";
+			unsetFields.push("lastPassword");
 		}
-		const currentPasswordFilter = user.passwordHash
-			? { passwordHash: user.passwordHash }
-			: { passwordHash: { $exists: false } };
 
-		const updatedUser = await clientUserModel
-			.findOneAndUpdate(
-				{ clientId, _id: user._id, ...currentPasswordFilter },
-				{ $set: setFields, $unset: unsetFields },
-				{ new: true, runValidators: true },
-			)
-			.select(ADMIN_USER_PROJECTION);
+		const updatedUser = await tenantStore.updateUser(
+			clientId,
+			user._id,
+			{ set: setFields, unset: unsetFields },
+			{ match: { passwordHash: user.passwordHash ?? null } },
+		);
 		if (!updatedUser) {
 			return res.status(409).json(
 				standardResponse(
@@ -344,7 +323,11 @@ export async function setUserPassword(
 		});
 
 		return res.status(200).json(
-			standardResponse(true, "User password updated successfully", updatedUser),
+			standardResponse(
+				true,
+				"User password updated successfully",
+				toAdminUser(updatedUser),
+			),
 		);
 	} catch (error: unknown) {
 		next(error);
@@ -355,29 +338,25 @@ export async function deleteUser(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { userId } = req.params;
 		const clientId = resolveClientId(req, res);
 		if (!clientId) return;
-		if (!userId) {
+		if (typeof userId !== "string" || !userId) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Missing required data", null));
 		}
 
-		const deletedUser = await clientUserModel
-			.findOneAndUpdate(
-				{ clientId, _id: userId },
-				{
-					...clientUserUtils.buildSoftDeletePatch().$set,
-					lastActiveAt: new Date(),
-				},
-				{ new: true, runValidators: true },
-			)
-			.select(ADMIN_USER_PROJECTION);
+		const deletedUser = await tenantStore.updateUser(clientId, userId, {
+			set: {
+				...clientUserUtils.buildSoftDeletePatch().$set,
+				lastActiveAt: new Date(),
+			},
+		});
 		if (!deletedUser) {
 			return res
 				.status(404)
@@ -392,7 +371,7 @@ export async function deleteUser(
 			standardResponse(
 				true,
 				`User scheduled for deletion. Recovery window is ${AUTH_CONSTANTS.SOFT_DELETE_GRACE_PERIOD_DAYS} days.`,
-				deletedUser,
+				toAdminUser(deletedUser),
 			),
 		);
 	} catch (error: unknown) {
@@ -404,7 +383,7 @@ export async function blackListOrBlockUser(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
@@ -414,25 +393,21 @@ export async function blackListOrBlockUser(
 		};
 		const clientId = resolveClientId(req, res);
 		if (!clientId) return;
-		if (!userId) {
+		if (typeof userId !== "string" || !userId) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Missing required data", null));
 		}
 
-		const blackListedUser = await clientUserModel
-			.findOneAndUpdate(
-				{ clientId, _id: userId },
-				{
-					isDeleted: true,
-					status: "blacklisted",
-					blackListReason: blackListReason || "No reason provided",
-					blackListedAt: new Date(),
-					lastActiveAt: new Date(),
-				},
-				{ new: true, runValidators: true },
-			)
-			.select(ADMIN_USER_PROJECTION);
+		const blackListedUser = await tenantStore.updateUser(clientId, userId, {
+			set: {
+				isDeleted: true,
+				status: "blacklisted",
+				blackListReason: blackListReason || "No reason provided",
+				blackListedAt: new Date(),
+				lastActiveAt: new Date(),
+			},
+		});
 		if (!blackListedUser) {
 			return res
 				.status(404)
@@ -449,7 +424,7 @@ export async function blackListOrBlockUser(
 				standardResponse(
 					true,
 					"User blacklisted successfully",
-					blackListedUser,
+					toAdminUser(blackListedUser),
 				),
 			);
 	} catch (error: unknown) {
@@ -461,32 +436,33 @@ export async function unBlackListUser(
 	req: RequestWithApiOwner,
 	res: Response,
 	next: NextFunction,
-	clientUserModel: ClientUserStaticMethods,
+	tenantStore: TenantStore,
 	clientSessionModel: ClientSessionStaticMethods,
 ) {
 	try {
 		const { userId } = req.params;
 		const clientId = resolveClientId(req, res);
 		if (!clientId) return;
-		if (!userId) {
+		if (typeof userId !== "string" || !userId) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Missing required data", null));
 		}
 
-		const unBlacklistedUser = await clientUserModel
-			.findOneAndUpdate(
-				{ clientId, _id: userId, status: "blacklisted" },
-				{
+		const unBlacklistedUser = await tenantStore.updateUser(
+			clientId,
+			userId,
+			{
+				set: {
 					isDeleted: false,
 					status: "active",
 					blackListReason: null,
 					blackListedAt: null,
 					lastActiveAt: new Date(),
 				},
-				{ new: true, runValidators: true },
-			)
-			.select(ADMIN_USER_PROJECTION);
+			},
+			{ match: { status: "blacklisted" } },
+		);
 		if (!unBlacklistedUser) {
 			return res.status(404).json(
 				standardResponse(false, "User not found or not blacklisted", null),
@@ -503,7 +479,7 @@ export async function unBlackListUser(
 				standardResponse(
 					true,
 					"User unblacklisted successfully",
-					unBlacklistedUser,
+					toAdminUser(unBlacklistedUser),
 				),
 			);
 	} catch (error: unknown) {

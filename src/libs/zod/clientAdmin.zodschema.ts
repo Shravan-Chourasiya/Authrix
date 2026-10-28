@@ -113,3 +113,21 @@ export const adminUserStatusSchema = z.discriminatedUnion("action", [
 		})
 		.strict(),
 ]);
+
+export const tenantPostgresConnectionSchema = z
+	.object({
+		connectionString: z
+			.string()
+			.min(1)
+			.max(2048)
+			.url()
+			.refine((value) => {
+				try {
+					const protocol = new URL(value).protocol;
+					return protocol === "postgres:" || protocol === "postgresql:";
+				} catch {
+					return false;
+				}
+			}, "A PostgreSQL connection URL is required"),
+	})
+	.strict();

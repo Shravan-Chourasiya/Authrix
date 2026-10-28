@@ -1,5 +1,4 @@
 import express from "express";
-import { ClientUserStaticMethods } from "../modules/clientauth/types/userMongo.type.js";
 import { ApiKeyStaticMethods } from "../types/mongoModels/apikeys.type.js";
 import { IRollupBucket } from "../modules/metrics/types/rollupData.type.js";
 import { UserStaticMethods } from "../types/mongoModels/user.type.js";
@@ -13,7 +12,6 @@ import { SessionStaticMethods } from "../types/mongoModels/session.type.js";
 export function createDashboardRouter({
 	userModel,
 	apiKeyModel,
-	clientUserModel,
 	sessionModel,
 	Rollup5m,
 	Rollup1h,
@@ -21,7 +19,6 @@ export function createDashboardRouter({
 }: {
 	userModel: UserStaticMethods;
 	apiKeyModel: ApiKeyStaticMethods;
-	clientUserModel: ClientUserStaticMethods;
 	sessionModel: SessionStaticMethods;
 	Rollup5m: Model<IRollupBucket>;
 	Rollup1h: Model<IRollupBucket>;
@@ -35,7 +32,7 @@ export function createDashboardRouter({
 		asyncErrorHandler,
 	);
 
-	const deps = { userModel, apiKeyModel, clientUserModel, Rollup5m, Rollup1h, Rollup1d };
+	const deps = { userModel, apiKeyModel, Rollup5m, Rollup1h, Rollup1d };
 
 	router.get("/api-keys", accessTokenHandler, (req, res, next) =>
 		dashboardControllers.getAllApiMetricsController(req, res, next, deps),

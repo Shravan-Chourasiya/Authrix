@@ -8,7 +8,7 @@ import {
 } from "../../../libs/zod/clientAdmin.zodschema.js";
 import { ZodValidatorMiddleware } from "../../../middlewares/zodvalidation.middleware.js";
 import { requireApiOwnerSession } from "../../../middlewares/requireApiOwnerSession.middleware.js";
-import type { ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type { TenantStore, TenantUserRecord } from "../types/tenantStore.type.js";
 import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
 import {
 	getAllUsersList,
@@ -100,20 +100,21 @@ test("API key and session must belong to the same user", () => {
 });
 
 test("tenant user updates always use the API-key owner as clientId", async () => {
-	let capturedFilter: Record<string, unknown> | undefined;
-	let capturedUpdate: Record<string, unknown> | undefined;
-	const clientUserModel = {
-		findOneAndUpdate(
-			filter: Record<string, unknown>,
-			update: Record<string, unknown>,
+	let capturedClientId: string | undefined;
+	let capturedUserId: string | undefined;
+	let capturedMutation: Record<string, unknown> | undefined;
+	const tenantStore = {
+		updateUser(
+			clientId: string,
+			userId: string,
+			mutation: Record<string, unknown>,
 		) {
-			capturedFilter = filter;
-			capturedUpdate = update;
-			return {
-				select: async () => null,
-			};
+			capturedClientId = clientId;
+			capturedUserId = userId;
+			capturedMutation = mutation;
+			return Promise.resolve(null);
 		},
-	} as unknown as ClientUserStaticMethods;
+	} as unknown as TenantStore;
 	const responseState = createResponse();
 
 	await modifyUser(
@@ -129,28 +130,36 @@ test("tenant user updates always use the API-key owner as clientId", async () =>
 		} as unknown as Request,
 		responseState.response,
 		() => {},
-		clientUserModel,
+		tenantStore,
 		{ deleteMany: async () => ({}) } as unknown as ClientSessionStaticMethods,
 	);
 
-	assert.equal(capturedFilter?.clientId, "tenant-a");
-	assert.equal(capturedFilter?._id, "64f000000000000000000001");
-	assert.deepEqual(capturedUpdate, { $set: { role: "moderator" } });
+	assert.equal(capturedClientId, "tenant-a");
+	assert.equal(capturedUserId, "64f000000000000000000001");
+	assert.deepEqual(capturedMutation, { set: { role: "moderator" } });
 	assert.equal(responseState.statusCode, 404);
 });
 
 test("admin status changes revoke the tenant user's client sessions", async () => {
 	let revokedFilter: Record<string, unknown> | undefined;
 	const updatedUser = {
-		_id: { toString: () => "64f000000000000000000001" },
+		_id: "64f000000000000000000001",
+		clientId: "tenant-a",
+		email: "person@example.com",
+		emailVerified: true,
+		authProvider: "email",
+		role: "user",
+		status: "suspended",
+		profile: {},
+		twoFactorEnabled: false,
+		failedLoginAttempts: 0,
+		isDeleted: false,
+		createdAt: new Date(),
+		updatedAt: new Date(),
 	};
-	const clientUserModel = {
-		findOneAndUpdate() {
-			return {
-				select: async () => updatedUser,
-			};
-		},
-	} as unknown as ClientUserStaticMethods;
+	const tenantStore = {
+		updateUser: async () => updatedUser as TenantUserRecord,
+	} as unknown as TenantStore;
 	const clientSessionModel = {
 		deleteMany: async (filter: Record<string, unknown>) => {
 			revokedFilter = filter;
@@ -167,15 +176,12 @@ test("admin status changes revoke the tenant user's client sessions", async () =
 		} as unknown as Request,
 		responseState.response,
 		() => {},
-		clientUserModel,
+		tenantStore,
 		clientSessionModel,
 	);
 
 	assert.equal(revokedFilter?.clientId, "tenant-a");
-	assert.equal(
-		(revokedFilter?.userId as { toString(): string }).toString(),
-		"64f000000000000000000001",
-	);
+	assert.equal(revokedFilter?.userId, "64f000000000000000000001");
 });
 
 test("cursor pages are stable and tenant-scoped", async () => {
@@ -192,32 +198,32 @@ test("cursor pages are stable and tenant-scoped", async () => {
 	];
 	const filters: Record<string, unknown>[] = [];
 	let requestedLimit = 0;
-	const clientUserModel = {
-		find(filter: Record<string, unknown>) {
-			filters.push(filter);
-			const results = pages.shift() ?? [];
+	const tenantStore = {
+		listUsers: async (input: {
+			clientId: string;
+			limit: number;
+			cursor?: string;
+		}) => {
+			filters.push(input);
+			requestedLimit = input.limit + 1;
+			const rows = pages.shift() ?? [];
+			const hasMore = rows.length > input.limit;
 			return {
-				select() {
-					return this;
-				},
-				sort() {
-					return this;
-				},
-				limit(limit: number) {
-					requestedLimit = limit;
-					return this;
-				},
-				lean: async () => results,
+				items: hasMore ? rows.slice(0, input.limit) : rows,
+				nextCursor:
+					hasMore && rows[input.limit - 1]
+						? rows[input.limit - 1]!._id
+						: null,
 			};
 		},
-	} as unknown as ClientUserStaticMethods;
+	} as unknown as TenantStore;
 
 	const firstResponse = createResponse();
 	await getAllUsersList(
 		{ apiOwnerId: "tenant-a", query: { limit: "2" } } as unknown as Request,
 		firstResponse.response,
 		() => {},
-		clientUserModel,
+		tenantStore,
 	);
 	const firstBody = firstResponse.body as {
 		data: { items: Array<{ _id: string }>; nextCursor: string | null };
@@ -238,13 +244,12 @@ test("cursor pages are stable and tenant-scoped", async () => {
 		} as unknown as Request,
 		secondResponse.response,
 		() => {},
-		clientUserModel,
+		tenantStore,
 	);
 	const secondBody = secondResponse.body as {
 		data: { items: Array<{ _id: string }>; nextCursor: string | null };
 	};
-	const cursorFilter = filters[1]?._id as { $gt: { toString(): string } };
-	assert.equal(cursorFilter.$gt.toString(), secondId);
+	assert.equal(filters[1]?.cursor, secondId);
 	assert.deepEqual(
 		secondBody.data.items.map((user) => user._id),
 		[thirdId],

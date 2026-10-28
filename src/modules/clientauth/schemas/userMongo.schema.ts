@@ -151,9 +151,14 @@ clientUserSchema.statics.emailExists = async function (
 
 // ─── Model factory ────────────────────────────────────────────────────────────
 
-export function initClientUserModel(db: mongoose.Connection) {
+export function initClientUserModel(
+	db: mongoose.Connection,
+	collectionName = "client_users",
+	modelName = "ClientUser",
+) {
 	return db.model<ClientUserDocument, ClientUserStaticMethods>(
-		"ClientUser",
+		modelName,
 		clientUserSchema,
+		collectionName,
 	);
 }

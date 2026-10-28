@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import test from "node:test";
 import type { Request, Response } from "express";
 import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
-import type { ClientUserStaticMethods } from "../types/userMongo.type.js";
+import type { TenantStore, TenantUserRecord } from "../types/tenantStore.type.js";
 
 process.env.CLIENT_JWT_SECRET =
 	process.env.CLIENT_JWT_SECRET || "phase8-test-secret-not-for-production";
@@ -47,24 +47,12 @@ const clientId = "tenant-a";
 const userId = "64f000000000000000000001";
 const password = "StrongPass1";
 
-type TestUser = {
-	_id: { toString(): string };
-	clientId: string;
-	email: string;
-	username: string;
-	passwordHash: string;
-	emailVerified: boolean;
-	role: "user";
-	status: "active";
-	profile: Record<string, never>;
-	failedLoginAttempts: number;
-	isDeleted: boolean;
-};
+type TestUser = TenantUserRecord;
 
 type TestSession = {
 	_id: { toString(): string };
 	clientId: string;
-	userId: { toString(): string };
+	userId: string;
 	familyId: string;
 	refreshHash: string;
 	usedRefreshHashes: string[];
@@ -190,32 +178,53 @@ function createSessionModel() {
 
 async function createTestUser(): Promise<TestUser> {
 	return {
-		_id: { toString: () => userId },
+		_id: userId,
 		clientId,
 		email: "person@example.com",
 		username: "person",
 		passwordHash: await bcrypt.hash(password, 4),
+		authProvider: "email",
 		emailVerified: true,
 		role: "user",
 		status: "active",
 		profile: {},
+		twoFactorEnabled: false,
 		failedLoginAttempts: 0,
 		isDeleted: false,
+		createdAt: new Date(),
+		updatedAt: new Date(),
 	};
 }
 
 function createUserModel(user: TestUser) {
 	return {
-		findByEmail: () => queryResult(user),
-		findByDocId: () => queryResult(user),
-		findOne: () => queryResult(user),
-		findOneAndUpdate: async () => user,
-	} as unknown as ClientUserStaticMethods;
+		findByEmail: async () => user,
+		findById: async (_clientId: string, requestedId: string) =>
+			requestedId === user._id ? user : null,
+		updateUser: async (
+			_clientId: string,
+			_requestedId: string,
+			mutation: {
+				set?: Record<string, unknown>;
+				unset?: string[];
+				increment?: { failedLoginAttempts?: number };
+			},
+		) => {
+			Object.assign(user, mutation.set);
+			if (mutation.increment?.failedLoginAttempts) {
+				user.failedLoginAttempts += mutation.increment.failedLoginAttempts;
+			}
+			for (const field of mutation.unset ?? []) {
+				delete (user as unknown as Record<string, unknown>)[field];
+			}
+			return user;
+		},
+	} as unknown as TenantStore;
 }
 
 async function loginTestUser(
 	user: TestUser,
-	userModel: ClientUserStaticMethods,
+	userModel: TenantStore,
 	sessionModel: ClientSessionStaticMethods,
 ) {
 	const responseState = createResponse();

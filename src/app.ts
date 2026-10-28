@@ -36,6 +36,9 @@ import { createDashboardRouter } from "./routes/dashboard.routes.js";
 import { createClientAdminRouter } from "./routes/clientAdmin.routes.js";
 import { createSiteAdminRouter } from "./routes/siteAdmin.routes.js";
 import { razorpayWebhookHandler } from "./modules/auth/controllers/subscription.controller.js";
+import { DedicatedMongoStore } from "./modules/clientauth/stores/mongoTenantStore.js";
+import { TenantPostgresPoolCache } from "./modules/clientauth/stores/postgresTenantStore.js";
+import { createTenantStoreResolver } from "./modules/clientauth/services/tenantStoreResolver.service.js";
 
 // =================== Server Initialization ===================
 
@@ -72,6 +75,15 @@ const watermarkModel = initWatermarkModel(TaskapiClientsDb);
 const adminEventModel = initAdminEventModel(TaskapiDb);
 const securityEventModel = initSecurityEventModel(TaskapiDb);
 const { Rollup5m, Rollup1h, Rollup1d } = createRollupModels(TaskapiClientsDb);
+const dedicatedMongoStore = new DedicatedMongoStore(TaskapiClientsDb);
+const tenantPostgresPoolCache = new TenantPostgresPoolCache();
+const tenantStoreResolver = createTenantStoreResolver({
+	clientUserModel,
+	userModel,
+	subscriptionModel,
+	dedicatedMongoStore,
+	postgresPoolCache: tenantPostgresPoolCache,
+});
 
 // await runTestMetrics(
 // 	rawEventsClientModel,
@@ -122,16 +134,19 @@ const apiKeyRouter: express.Router = createApiKeyRouter({
 	sessionModel,
 });
 const clientUserRouter: express.Router = createClientUserRouter({
-	userModel: clientUserModel,
+	tenantStoreResolver,
 	apiKeyModel,
 	clientSessionModel,
 });
 
 const clientAdminRouter: express.Router = createClientAdminRouter({
-	clientUserModel,
+	tenantStoreResolver,
 	apiKeyModel,
 	sessionModel,
 	clientSessionModel,
+	userModel,
+	subscriptionModel,
+	poolCache: tenantPostgresPoolCache,
 });
 
 const siteAdminRouter: express.Router = createSiteAdminRouter({
@@ -154,7 +169,6 @@ const siteAdminRouter: express.Router = createSiteAdminRouter({
 const dashboardRouter: express.Router = createDashboardRouter({
 	userModel,
 	apiKeyModel,
-	clientUserModel,
 	sessionModel,
 	Rollup5m,
 	Rollup1h,

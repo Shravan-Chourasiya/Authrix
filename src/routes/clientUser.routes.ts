@@ -35,7 +35,8 @@ import {
 	ClientVerifyAccessTokenSchema,
 	LogoutSchema,
 } from "../modules/clientauth/utils/zodSchemas.js";
-import type { ClientUserStaticMethods } from "../modules/clientauth/types/userMongo.type.js";
+import type { TenantStoreResolver } from "../modules/clientauth/types/tenantStore.type.js";
+import { withTenantStore } from "../modules/clientauth/utils/tenantStoreRoute.utils.js";
 import type { ClientSessionStaticMethods } from "../modules/clientauth/types/clientSession.type.js";
 import type { ApiKeyStaticMethods } from "../types/mongoModels/apikeys.type.js";
 import { CLIENT_OTP_PURPOSES } from "../constants.js";
@@ -59,11 +60,11 @@ const verifyPurposeSchemaMap: Record<
 };
 
 export function createClientUserRouter({
-	userModel,
+	tenantStoreResolver,
 	apiKeyModel,
 	clientSessionModel,
 }: {
-	userModel: ClientUserStaticMethods;
+	tenantStoreResolver: TenantStoreResolver;
 	apiKeyModel: ApiKeyStaticMethods;
 	clientSessionModel: ClientSessionStaticMethods;
 }): express.Router {
@@ -94,36 +95,39 @@ export function createClientUserRouter({
 		"/register",
 		clientAuthRateLimiter,
 		ZodValidatorMiddleware(RegisterSchema),
-		(req, res, next) =>
-			clientUserControllers.registerController(req, res, next, userModel),
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
+			clientUserControllers.registerController(req, res, next, store),
+		),
 	);
 
 	router.post(
 		"/login",
 		clientAuthRateLimiter,
 		ZodValidatorMiddleware(LoginSchema),
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientUserControllers.loginController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 				clientSessionModel,
 			),
+		),
 	);
 
 	router.post(
 		"/token/refresh",
 		clientAuthRateLimiter,
 		ZodValidatorMiddleware(ClientRefreshSchema),
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientSessionControllers.refreshClientSessionController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 				clientSessionModel,
 			),
+		),
 	);
 
 	router.post(
@@ -156,14 +160,15 @@ export function createClientUserRouter({
 		clientOtpVerificationLimiter,
 		createPurposeValidatorMiddleware(verifyPurposeSchemaMap, VALID_PURPOSES),
 		requireClientAccessTokenForOtp,
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientUserControllers.verifyOTPController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 				clientSessionModel,
 			),
+		),
 	);
 
 	router.post(
@@ -171,34 +176,37 @@ export function createClientUserRouter({
 		clientOtpGenerationLimiter,
 		requireClientAccessTokenForOtp,
 		ZodValidatorMiddleware(ResendOTPSchema),
-		(req, res, next) =>
-			clientUserControllers.resendOTPController(req, res, next, userModel),
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
+			clientUserControllers.resendOTPController(req, res, next, store),
+		),
 	);
 
 	router.post(
 		"/password/forgot",
 		clientAuthRateLimiter,
 		ZodValidatorMiddleware(ForgotPasswordSchema),
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientUserControllers.initiateForgotPasswordController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 			),
+		),
 	);
 
 	router.post(
 		"/account/password",
 		requireClientAccessToken,
 		ZodValidatorMiddleware(UpdatePasswordSchema),
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientUserControllers.initiateUpdatePasswordController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 			),
+		),
 	);
 
 	router.patch(
@@ -206,13 +214,14 @@ export function createClientUserRouter({
 		requireClientAccessToken,
 		clientProfileUpdateLimiter,
 		ZodValidatorMiddleware(UpdateUsernameSchema),
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientUserControllers.updateUsernameController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 			),
+		),
 	);
 
 	router.post(
@@ -220,35 +229,38 @@ export function createClientUserRouter({
 		requireClientAccessToken,
 		clientProfileUpdateLimiter,
 		ZodValidatorMiddleware(UpdateEmailSchema),
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientUserControllers.initiateEmailUpdateController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 			),
+		),
 	);
 
 	router.delete(
 		"/account",
 		requireClientAccessToken,
 		ZodValidatorMiddleware(DeleteAccountSchema),
-		(req, res, next) =>
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
 			clientUserControllers.deleteAccountController(
 				req,
 				res,
 				next,
-				userModel,
+				store,
 				clientSessionModel,
 			),
+		),
 	);
 
 	router.post(
 		"/account/recover",
 		clientAuthRateLimiter,
 		ZodValidatorMiddleware(RecoverAccountSchema),
-		(req, res, next) =>
-			clientUserControllers.recoverAccountController(req, res, next, userModel),
+		withTenantStore(tenantStoreResolver, (req, res, next, store) =>
+			clientUserControllers.recoverAccountController(req, res, next, store),
+		),
 	);
 
 	return router;

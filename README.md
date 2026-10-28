@@ -75,6 +75,20 @@ All routes are prefixed by `/api/v1`. The API is grouped into four tag areas doc
 
 Client end-user login returns a 15-minute bearer access token and a rotating opaque refresh token. Send the tenant API key on every `/api/v1/client/auth` request; send `Authorization: Bearer <accessToken>` for account changes and logout. The client access-token signing key is separate from dashboard JWT secrets and must be configured as `CLIENT_JWT_SECRET`. Refresh tokens are returned in JSON and are not set as cookies.
 
+### Tenant data storage
+
+The active subscription plan selects where client end-user records are stored:
+
+| Plan | Storage |
+| --- | --- |
+| Free | Shared MongoDB `client_users` collection, scoped by tenant ID |
+| Basic | Tenant-specific MongoDB collection |
+| Pro | Tenant-provided PostgreSQL database when configured; otherwise a tenant-specific MongoDB collection |
+
+To configure PostgreSQL for a Pro tenant, send the connection URL to `POST /api/v1/client/admin/database/postgres` in the `connectionString` field. The endpoint requires an active Pro subscription, tests the connection before saving, and does not return the URL. Use `DELETE /api/v1/client/admin/database/postgres` to remove it and return the tenant to MongoDB storage. Both endpoints are protected by the client-admin authentication middleware.
+
+Authrix encrypts the saved URL with AES-256-GCM and uses verified TLS for PostgreSQL connections. Hosts must resolve only to public IPv4 addresses. Tenant connection pools are bounded and cached. If a configured PostgreSQL database becomes unavailable, requests fail rather than silently switching to MongoDB; this avoids writing to two stores. Removing or changing a connection does not migrate existing user records, so migrate tenant data before switching databases.
+
 ### Subscription payments
 
 Create paid orders with `POST /api/v1/subscription/order` and verify them with `POST /api/v1/subscription/order/verify`. Creating an order does not change the active subscription; it is applied only after Razorpay confirms the payment. Subscription and user updates are committed with the payment-order gate in a MongoDB transaction, so the deployment must use a replica set. Configure Razorpay's webhook URL as `/api/v1/subscription/webhook` and set the separate `RAZORPAY_WEBHOOK_SECRET` in `.env` to the webhook secret configured in Razorpay.

@@ -12,6 +12,9 @@ export function getPgDb() {
 	}
 
 	if (!pool) {
+		if (!config.POSTGRES_DB_URI) {
+			throw new Error("PG_DB_URI is required to use the shared PostgreSQL client");
+		}
 		const poolConfig: PoolConfig = {
 			connectionString: config.POSTGRES_DB_URI,
 			ssl: {

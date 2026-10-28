@@ -193,6 +193,11 @@ export const userSchema = new mongoose.Schema(
 			type: Date,
 		},
 
+		tenantPostgresUriEncrypted: {
+			type: String,
+			select: false,
+		},
+
 		apiKeyCount: {
 			type: Number,
 			default: 0,

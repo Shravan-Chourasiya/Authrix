@@ -5,7 +5,7 @@ export interface Config {
 	DB_NAME: string;
 	CLIENT_MONGO_DB_URI: string;
 	CLIENT_DB_NAME: string;
-	POSTGRES_DB_URI: string;
+	POSTGRES_DB_URI?: string;
 	REFRESH_TOKEN_JWT_SECRET: string;
 	ACCESS_TOKEN_JWT_SECRET: string;
 	CLIENT_JWT_SECRET: string;
