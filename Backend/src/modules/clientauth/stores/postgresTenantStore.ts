@@ -5,14 +5,9 @@ import { fileURLToPath } from "node:url";
 import { isIPv4 } from "node:net";
 import mongoose from "mongoose";
 import { and, asc, count, eq, gt, isNull, sql, type SQL } from "drizzle-orm";
-import {
-	drizzle,
-	type NodePgDatabase,
-} from "drizzle-orm/node-postgres";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import {
-	type PgUpdateSetSource,
-} from "drizzle-orm/pg-core";
+import { type PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { Pool, type PoolConfig } from "pg";
 import { logger } from "../../../utils/logger.utils.js";
 import { clientUsers } from "../schemas/clientUserPostgres.schema.js";
@@ -60,16 +55,16 @@ function isPublicIPv4(address: string): boolean {
 		(first === 100 && second >= 64 && second <= 127) ||
 		(first === 169 && second === 254) ||
 		(first === 172 && second >= 16 && second <= 31) ||
-		(first === 192 &&
-			(second === 0 || second === 2 || second === 168)) ||
+		(first === 192 && (second === 0 || second === 2 || second === 168)) ||
 		(first === 198 && (second === 18 || second === 19 || second === 51)) ||
 		(first === 203 && second === 0 && third === 113)
 	);
 }
 
-async function getSafePoolConfig(
+export async function getSafePoolConfig(
 	connectionString: string,
 	max: number,
+	resolver: typeof lookup = lookup,
 ): Promise<PoolConfig> {
 	let parsed: URL;
 	try {
@@ -77,17 +72,49 @@ async function getSafePoolConfig(
 	} catch {
 		throw new Error("PostgreSQL connection string is invalid");
 	}
-	if (
-		(parsed.protocol !== "postgres:" &&
-			parsed.protocol !== "postgresql:") ||
-		!parsed.hostname ||
-		!parsed.pathname ||
-		parsed.pathname === "/"
-	) {
-		throw new Error("A PostgreSQL URL with a database name is required");
+
+	// Reject non-postgres protocols
+	if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+		throw new Error(
+			"A PostgreSQL URL with postgres:// or postgresql:// is required",
+		);
 	}
 
-	const addresses = await lookup(parsed.hostname, {
+	// Reject missing components
+	if (!parsed.hostname) {
+		throw new Error("PostgreSQL connection URL must include a hostname");
+	}
+	if (!parsed.username) {
+		throw new Error("PostgreSQL connection URL must include a username");
+	}
+	if (!parsed.password) {
+		throw new Error("PostgreSQL connection URL must include a password");
+	}
+	if (!parsed.pathname || parsed.pathname === "/") {
+		throw new Error("PostgreSQL connection URL must include a database name");
+	}
+
+	// Reject any query parameters or hash — these can override pg behavior (SSRF)
+	if (parsed.search) {
+		throw new Error("Connection URL must not contain query parameters");
+	}
+	if (parsed.hash) {
+		throw new Error("Connection URL must not contain a hash fragment");
+	}
+
+	// Port validation: default 5432; reject low ports (privileged) except 5432
+	const port = parsed.port ? Number(parsed.port) : 5432;
+	if (!Number.isInteger(port) || port < 1 || port > 65535) {
+		throw new Error("PostgreSQL connection URL contains an invalid port");
+	}
+	if (port < 1024 && port !== 5432) {
+		throw new Error(
+			"PostgreSQL connection URL port must be >= 1024 (or exactly 5432)",
+		);
+	}
+
+	// DNS resolution — check ALL returned addresses are public IPv4
+	const addresses = await resolver(parsed.hostname, {
 		all: true,
 		verbatim: true,
 	});
@@ -95,12 +122,18 @@ async function getSafePoolConfig(
 		addresses.length === 0 ||
 		addresses.some((entry) => !isPublicIPv4(entry.address))
 	) {
-		throw new Error("PostgreSQL host must resolve only to public IPv4 addresses");
+		throw new Error(
+			"PostgreSQL host must resolve only to public IPv4 addresses",
+		);
 	}
 
+	// Return explicit fields only — NO connectionString key
 	return {
-		connectionString,
 		host: addresses[0]!.address,
+		port,
+		user: decodeURIComponent(parsed.username),
+		password: decodeURIComponent(parsed.password),
+		database: decodeURIComponent(parsed.pathname.slice(1)),
 		ssl: {
 			rejectUnauthorized: true,
 			servername: parsed.hostname,
@@ -113,8 +146,9 @@ async function getSafePoolConfig(
 
 export async function testTenantPostgresConnection(
 	connectionString: string,
+	resolver: typeof lookup = lookup,
 ): Promise<void> {
-	const pool = new Pool(await getSafePoolConfig(connectionString, 1));
+	const pool = new Pool(await getSafePoolConfig(connectionString, 1, resolver));
 	try {
 		await pool.query("SELECT 1");
 	} finally {
@@ -154,7 +188,8 @@ function assignUpdateField(
 				value === null ? null : validateString(value, field);
 			return;
 		case "lastPassword":
-			updates.lastPassword = value === null ? null : validateString(value, field);
+			updates.lastPassword =
+				value === null ? null : validateString(value, field);
 			return;
 		case "lastPasswordChangedAt":
 			updates.lastPasswordChangedAt = validateDate(value, field);
@@ -219,7 +254,8 @@ function assignUpdateField(
 			updates.lastLoginAt = validateDate(value, field);
 			return;
 		case "lastLoginIp":
-			updates.lastLoginIp = value === null ? null : validateString(value, field);
+			updates.lastLoginIp =
+				value === null ? null : validateString(value, field);
 			return;
 		case "lastActiveAt":
 			updates.lastActiveAt = validateDate(value, field);
@@ -457,7 +493,9 @@ export class PostgresTenantStore implements TenantStore {
 		const [user] = await this.db
 			.select()
 			.from(clientUsers)
-			.where(and(eq(clientUsers.clientId, clientId), eq(clientUsers.id, userId)))
+			.where(
+				and(eq(clientUsers.clientId, clientId), eq(clientUsers.id, userId)),
+			)
 			.limit(1);
 		return user ? mapPostgresUser(user, options) : null;
 	}
@@ -524,7 +562,9 @@ export class PostgresTenantStore implements TenantStore {
 		await this.ensureMigrations();
 		const deleted = await this.db
 			.delete(clientUsers)
-			.where(and(eq(clientUsers.clientId, clientId), eq(clientUsers.id, userId)))
+			.where(
+				and(eq(clientUsers.clientId, clientId), eq(clientUsers.id, userId)),
+			)
 			.returning({ id: clientUsers.id });
 		return deleted.length > 0;
 	}
