@@ -26,6 +26,7 @@ import * as z from "zod";
 import crypto from "crypto";
 import { v4 as uuidv4 } from "uuid";
 import { AUTH_CONSTANTS } from "../../../constants.js";
+import { DUMMY_PASSWORD_HASH } from "../../../utils/dummyHash.utils.js";
 import type {
 	otpResendSchema,
 	loginDeleteRecoverAccSchema,
@@ -134,9 +135,6 @@ export async function loginController(
 ) {
 	const { email, password }: z.infer<typeof loginDeleteRecoverAccSchema> =
 		req.body;
-	// Constant dummy hash — run bcrypt even when user not found to prevent timing enumeration
-	const DUMMY_HASH =
-		"$2b$12$invalidhashfortimingprotectiononly000000000000000000000";
 	try {
 		if (req.cookies.acToken) {
 			return res.status(400).json({
@@ -149,39 +147,15 @@ export async function loginController(
 			.findOne({ email })
 			.select("+passwordHash");
 
-		// AUTH-H3: enforce lockout / suspension / blacklist / deletion BEFORE
-		// comparing the password — these are security states that must block
-		// login regardless of whether the password is correct.
-		if (isUser?.isLocked) {
-			return res
-				.status(403)
-				.json({ message: "Account is temporarily locked. Try again later." });
-		}
-		if (isUser?.status === "suspended") {
-			return res
-				.status(403)
-				.json({ message: "Account is suspended. Contact support." });
-		}
-		if (isUser?.isBlackListed) {
-			return res
-				.status(403)
-				.json({ message: "Account is suspended. Contact support." });
-		}
-		if (isUser?.isDeleted) {
-			return res.status(403).json({
-				message:
-					"Account Scheduled for Deletion! Complete Account Recovery Procedure to recover your account!",
-			});
-		}
-
-		// AUTH-M5: run bcrypt.compare even when user not found so timing is
-		// identical — prevents user enumeration via response timing.
-		const hashToCompare = isUser?.passwordHash ?? DUMMY_HASH;
+		// AUTH-M5: Run bcrypt compare BEFORE any account-state checks.
+		// This prevents timing-based enumeration (bcrypt compare takes ~280ms;
+		// checking account state before it would return instantly for locked/deleted accounts).
+		const hashToCompare = isUser?.passwordHash ?? DUMMY_PASSWORD_HASH;
 		const isPasswordCorrect = await bcrypt.compare(password, hashToCompare);
 
 		if (!isUser || !isPasswordCorrect) {
-			// AUTH-H3: atomic $inc so parallel guesses don't under-count.
-			if (isUser) {
+			// Only increment failure counters if the user exists AND is not already locked.
+			if (isUser && !isUser.isLocked) {
 				const updated = await userModel.findOneAndUpdate(
 					{ _id: isUser._id },
 					{
@@ -190,7 +164,6 @@ export async function loginController(
 					},
 					{ new: true },
 				);
-				// Lock escalation based on the new attempt count.
 				if (updated) {
 					const lockSet: Record<string, unknown> = {};
 					if (
@@ -222,6 +195,29 @@ export async function loginController(
 				}
 			}
 			return res.status(401).json({ message: "Invalid email or password." });
+		}
+
+		// Password is correct — now check account state
+		if (isUser.isLocked) {
+			return res
+				.status(403)
+				.json({ message: "Account is temporarily locked. Try again later." });
+		}
+		if (isUser.status === "suspended") {
+			return res
+				.status(403)
+				.json({ message: "Account is suspended. Contact support." });
+		}
+		if (isUser.isBlackListed) {
+			return res
+				.status(403)
+				.json({ message: "Account is suspended. Contact support." });
+		}
+		if (isUser.isDeleted) {
+			return res.status(403).json({
+				message:
+					"Account Scheduled for Deletion! Complete Account Recovery Procedure to recover your account!",
+			});
 		}
 
 		if (!isUser.isVerified) {
@@ -352,9 +348,9 @@ export async function tokenRotationController(
 		);
 
 		if (!session) {
-			await sessionModel.revokeAllUserSessions(
-				rfTokenDecoded.id,
-				"Refresh token reuse",
+			await (sessionModel as any).findOneAndUpdate(
+				{ userId: rfTokenDecoded.id, deviceId: rfTokenDecoded.deviceId },
+				{ $set: { isRevoked: true, status: "revoked", revokedAt: new Date() } },
 			);
 			res.clearCookie("rfToken");
 			res.clearCookie("acToken");
@@ -714,6 +710,28 @@ export async function verificationController(
 			if (!user) return res.status(404).json({ message: "User Not Found!" });
 			if (user.isVerified)
 				return res.status(400).json({ message: "Email Already Verified!" });
+			// AUTH-M8: bind the password at verify time, not at register time.
+			// The person who proves inbox control sets the final password.
+			const { password: verifyPassword } = req.body as { password?: unknown };
+			if (!verifyPassword || typeof verifyPassword !== "string") {
+				return res
+					.status(400)
+					.json({ message: "Password is required to complete registration." });
+			}
+			const { passwordSchema: pwSchema } = await import(
+				"../../../libs/zod/auth.zodschema.js"
+			);
+			const pwResult = pwSchema.safeParse(verifyPassword);
+			if (!pwResult.success) {
+				return res
+					.status(400)
+					.json({
+						message:
+							pwResult.error.issues[0]?.message || "Invalid password format.",
+					});
+			}
+			user.passwordHash = await hashPassword(verifyPassword);
+			user.lastPasswordChangedAt = new Date();
 			user.isVerified = true;
 			await user.save();
 			return res.status(200).json({
@@ -790,6 +808,7 @@ export async function verificationController(
 			// apply the new one (otpResult.newValue is already a bcrypt hash).
 			user.lastPassword = user.passwordHash;
 			user.passwordHash = otpResult.newValue;
+			user.lastPasswordChangedAt = new Date();
 			await sessionModel.revokeAllUserSessions(
 				user._id.toString(),
 				"Password Reset",
@@ -971,7 +990,8 @@ export async function forgotPasswordResetController(
 			.createHash("sha256")
 			.update(resetToken)
 			.digest("hex");
-		const userId = await redisClient.getdel(`reset:${tokenHash}`);
+		// AUTH-C1: GET first to validate without consuming — only GETDEL if everything passes.
+		const userId = await redisClient.get(`reset:${tokenHash}`);
 		if (!userId)
 			return res
 				.status(400)
@@ -986,11 +1006,18 @@ export async function forgotPasswordResetController(
 			return res
 				.status(400)
 				.json({ message: "New password cannot be same as last password!" });
+		// Atomically consume the token — if null, it was used in a parallel request.
+		const consumedUserId = await redisClient.getdel(`reset:${tokenHash}`);
+		if (!consumedUserId || consumedUserId !== userId)
+			return res
+				.status(400)
+				.json({ message: "Reset token is invalid or has expired." });
 		// AUTH-M3: store the previous hash so future reuse checks work.
 		// AUTH-M4: hash via the shared hashPassword() util.
 		user.lastPassword = user.passwordHash;
 		const newPasswordHash = await hashPassword(newPassword);
 		user.passwordHash = newPasswordHash;
+		user.lastPasswordChangedAt = new Date();
 		await sessionModel.revokeAllUserSessions(
 			user._id.toString(),
 			"Forgot Password Reset",
@@ -1242,9 +1269,7 @@ export const verify2FAController = async (
 			{
 				$set: {
 					twoFALastStep: step,
-					...(needsReEncryption
-						? { twoFASecret: encryptSecret(secret) }
-						: {}),
+					...(needsReEncryption ? { twoFASecret: encryptSecret(secret) } : {}),
 				},
 			},
 		);
@@ -1324,7 +1349,9 @@ export async function regenerate2FABackupCodesController(
 				.status(401)
 				.json({ message: "Code already used. Please wait for a new code." });
 		return res.status(200).json(
-			standardResponse(true, "Backup codes regenerated.", { backupCodes: codes }),
+			standardResponse(true, "Backup codes regenerated.", {
+				backupCodes: codes,
+			}),
 		);
 	} catch (error: unknown) {
 		next(error);
@@ -1344,9 +1371,7 @@ export async function disable2FAController(
 				.status(400)
 				.json(standardResponse(false, "User ID not found in request", null));
 		// AUTH-M2e: disabling 2FA requires both password and a valid TOTP.
-		const { password, token } = req.body as z.infer<
-			typeof disable2FASchema
-		>;
+		const { password, token } = req.body as z.infer<typeof disable2FASchema>;
 		if (!password || !token)
 			return res
 				.status(400)
