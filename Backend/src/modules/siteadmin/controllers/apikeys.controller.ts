@@ -1,7 +1,4 @@
-import crypto from "crypto";
-import bcrypt from "bcryptjs";
 import type { Request, NextFunction, Response } from "express";
-import { AUTH_CONSTANTS } from "../../../constants.js";
 import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js";
 import type { ApiKeyStaticMethods } from "../../../types/mongoModels/apikeys.type.js";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
@@ -9,6 +6,7 @@ import {
 	getSiteAdminActor,
 	isAdmin,
 } from "../utils/siteAdminController.utils.js";
+import { generateApiKey } from "../../auth/utils/apikey.utils.js";
 
 type RequestWithUser = Request & { userID?: string };
 
@@ -140,7 +138,7 @@ export async function createUserApiKey(
 		const { userId } = req.params;
 		const { name, description, env, scopes, allowedIPs } = req.body;
 
-		if(typeof userId !== "string") {
+		if (typeof userId !== "string") {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Invalid userId", null));
@@ -159,20 +157,17 @@ export async function createUserApiKey(
 				.json(standardResponse(false, "User not found", null));
 		}
 
-		const apiKeyValue = `tk_${env}_${crypto.randomBytes(16).toString("hex")}`;
-		// Hash the key before persisting — keyHash must never hold the raw value
-		// (the pre-save hook only hashes values that don't already start with "$2").
-		const keyHash = await bcrypt.hash(
-			apiKeyValue,
-			AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS,
-		);
+		const { fullKey, publicId, secretHash, keyHint } = generateApiKey(env);
 		const apiKey = await apiKeyModel.create({
 			userId: String(userId),
 			name,
 			...(description !== undefined && { description }),
-			keyHash,
-			keyPrefix: apiKeyValue.slice(0, 8),
-			keyHint: apiKeyValue.slice(-4),
+			publicId,
+			secretHash,
+			keyVersion: 2,
+			keyHash: "",
+			keyPrefix: `tk_${env}`,
+			keyHint,
 			subscriptionType: user.subscriptionType,
 			scopes,
 			keyStatus: "active",
@@ -185,9 +180,9 @@ export async function createUserApiKey(
 
 		return res.status(201).json(
 			standardResponse(true, "API key created successfully", {
-				apiKey: apiKeyValue,
+				apiKey: fullKey,
 				apiKeyId: apiKey._id,
-				apiKeyPrefix: apiKey.keyPrefix,
+				apiKeyHint: keyHint,
 			}),
 		);
 	} catch (err: any) {
@@ -218,7 +213,9 @@ export async function deleteApiKey(
 				.json(standardResponse(false, "API key not found", null));
 		}
 
-		await userModel.findByIdAndUpdate(key.userId, { $inc: { apiKeyCount: -1 } });
+		await userModel.findByIdAndUpdate(key.userId, {
+			$inc: { apiKeyCount: -1 },
+		});
 		return res
 			.status(200)
 			.json(standardResponse(true, "API key deleted successfully", null));
@@ -249,7 +246,12 @@ export async function restoreApiKey(
 			keyId,
 			{
 				$set: { keyStatus: "active", isRevoked: false, isBlacklisted: false },
-				$unset: { revokedAt: "", revokedReason: "", blacklistedAt: "", blacklistedReason: "" },
+				$unset: {
+					revokedAt: "",
+					revokedReason: "",
+					blacklistedAt: "",
+					blacklistedReason: "",
+				},
 			},
 			{ new: true },
 		);
@@ -340,14 +342,15 @@ export async function rotateApiKey(
 				.json(standardResponse(false, "API key not found", null));
 		}
 
-		const newKeyValue = `tk_${key.environment}_${crypto.randomBytes(16).toString("hex")}`;
-		// Hash before persisting — never store the raw key in keyHash.
-		key.keyHash = await bcrypt.hash(
-			newKeyValue,
-			AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS,
+		const { fullKey, publicId, secretHash, keyHint } = generateApiKey(
+			key.environment,
 		);
-		key.keyPrefix = newKeyValue.slice(0, 8);
-		key.keyHint = newKeyValue.slice(-4);
+		key.publicId = publicId;
+		key.secretHash = secretHash;
+		key.keyHint = keyHint;
+		key.keyPrefix = `tk_${key.environment}`;
+		key.keyVersion = 2;
+		key.keyHash = "";
 		key.keyStatus = "active";
 		key.isRevoked = false;
 		key.isBlacklisted = false;
@@ -355,8 +358,8 @@ export async function rotateApiKey(
 
 		return res.status(200).json(
 			standardResponse(true, "API key rotated successfully", {
-				apiKey: newKeyValue,
-				apiKeyPrefix: key.keyPrefix,
+				apiKey: fullKey,
+				apiKeyHint: keyHint,
 			}),
 		);
 	} catch (err: any) {

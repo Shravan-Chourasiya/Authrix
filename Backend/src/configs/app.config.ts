@@ -30,4 +30,11 @@ export const config: Config = {
 	RAZORPAY_WEBHOOK_SECRET: getEnvVar("RAZORPAY_WEBHOOK_SECRET"),
 	TOTP_ENC_KEY: getEnvVar("TOTP_ENC_KEY"),
 	APP_NAME: process.env.APP_NAME || "Authrix",
+	API_KEY_PEPPER: (() => {
+		const pepper = getEnvVar("API_KEY_PEPPER");
+		if (pepper.length < 32) {
+			throw new Error("API_KEY_PEPPER must be at least 32 characters long");
+		}
+		return pepper;
+	})(),
 };

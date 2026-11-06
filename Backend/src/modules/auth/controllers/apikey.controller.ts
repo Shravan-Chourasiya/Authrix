@@ -1,12 +1,9 @@
 import { NextFunction, Request, Response } from "express";
-import jwt, { JwtPayload } from "jsonwebtoken";
-import { config } from "../../../configs/app.config.js";
 import {
 	apiKeyCreationSchema,
 	updateApiKeySchema,
 } from "../../../libs/zod/apikey.zodschema.js";
 import * as z from "zod";
-import crypto from "crypto";
 import { standardResponse } from "../../../utils/apiResponse.utils.js";
 import mongoose, { Model } from "mongoose";
 import {
@@ -17,31 +14,14 @@ import {
 	UserDocument,
 	UserStaticMethods,
 } from "../../../types/mongoModels/user.type.js";
+import { generateApiKey } from "../utils/apikey.utils.js";
 
-/**
- * Generate a v2 API key.
- * Format: tk_<env>_<publicId>_<secret>
- * - publicId: 12 hex chars, unique index for DB lookup
- * - secret:   32 random bytes as hex
- * - secretHash: HMAC-SHA256(secret, API_KEY_PEPPER) stored in DB
- */
-function generateApiKey(env: string): {
-	fullKey: string;
-	publicId: string;
-	secretHash: string;
-	keyHint: string;
-} {
-	const publicId   = crypto.randomBytes(6).toString("hex");  // 12 hex chars
-	const secret     = crypto.randomBytes(32).toString("hex"); // 64 hex chars
-	const pepper     = process.env.API_KEY_PEPPER ?? "";
-	const secretHash = crypto.createHmac("sha256", pepper).update(secret).digest("hex");
-	const fullKey    = `tk_${env}_${publicId}_${secret}`;
-	const keyHint    = secret.slice(-4);
-	return { fullKey, publicId, secretHash, keyHint };
-}
+// AUTH-L4: all controllers read req.userID set by accessTokenHandler / strictAuthHandler —
+// they do NOT re-parse the acToken cookie.
+type RequestWithUser = Request & { userID?: string };
 
 export const createApiKeyController = async (
-	req: Request,
+	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
 	userModel: Model<UserDocument, UserStaticMethods>,
@@ -55,25 +35,19 @@ export const createApiKeyController = async (
 			scopes,
 			allowedIPs,
 		}: z.infer<typeof apiKeyCreationSchema> = req.body;
-		if (
-			!name ||
-			!scopes ||
-			!allowedIPs ||
-			!env ||
-			!scopes ||
-			!req.cookies.acToken
-		) {
+
+		if (!name || !scopes || !allowedIPs || !env) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Missing required fields"));
 		}
 
-		const decoded = jwt.verify(
-			req.cookies.acToken,
-			config.ACCESS_TOKEN_JWT_SECRET,
-		) as JwtPayload;
+		// AUTH-L4: use req.userID set by the upstream auth middleware
+		const userId = req.userID;
+		if (!userId) {
+			return res.status(401).json(standardResponse(false, "Unauthorized"));
+		}
 
-		const userId = decoded.id;
 		const user: UserDocument | null = await userModel.findById(userId);
 
 		if (!user) {
@@ -93,7 +67,7 @@ export const createApiKeyController = async (
 					),
 				);
 		}
-			if (user.subscriptionType === "Free" && user.apiKeyCount >= 5) {
+		if (user.subscriptionType === "Free" && user.apiKeyCount >= 5) {
 			return res
 				.status(400)
 				.json(standardResponse(false, "Free users can only create 5 API keys"));
@@ -132,7 +106,7 @@ export const createApiKeyController = async (
 			publicId,
 			secretHash,
 			keyVersion: 2,
-			keyHash: "",        // unused for v2; kept so schema doesn't reject
+			keyHash: "", // unused for v2; kept so schema doesn't reject
 			keyPrefix: `tk_${env}`,
 			keyHint,
 			subscriptionType: user.subscriptionType,
@@ -160,23 +134,19 @@ export const createApiKeyController = async (
 };
 
 export const listApiKeysController = async (
-	req: Request,
+	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
 	userModel: Model<UserDocument, UserStaticMethods>,
 	apiKeyModel: Model<ApiKeyDocument, ApiKeyStaticMethods>,
 ) => {
 	try {
-		if (!req.cookies.acToken) {
+		// AUTH-L4: use req.userID set by the upstream auth middleware
+		const userId = req.userID;
+		if (!userId) {
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
 
-		const decoded = jwt.verify(
-			req.cookies.acToken,
-			config.ACCESS_TOKEN_JWT_SECRET,
-		) as JwtPayload;
-
-		const userId = decoded.id;
 		const apiKeys = await apiKeyModel
 			.find({ userId })
 			.select("-keyHash")
@@ -192,7 +162,7 @@ export const listApiKeysController = async (
 };
 
 export const deleteApiKeyController = async (
-	req: Request,
+	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
 	userModel: Model<UserDocument, UserStaticMethods>,
@@ -204,16 +174,11 @@ export const deleteApiKeyController = async (
 			return res.status(400).json(standardResponse(false, "keyId is required"));
 		}
 
-		if (!req.cookies.acToken) {
+		// AUTH-L4: use req.userID set by the upstream auth middleware
+		const userId = req.userID;
+		if (!userId) {
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
-
-		const decoded = jwt.verify(
-			req.cookies.acToken,
-			config.ACCESS_TOKEN_JWT_SECRET,
-		) as JwtPayload;
-
-		const userId = decoded.id;
 
 		const apiKey = await apiKeyModel
 			.findOneAndDelete({ _id: keyId.toString(), userId })
@@ -232,7 +197,7 @@ export const deleteApiKeyController = async (
 };
 
 export const updateApiKeyController = async (
-	req: Request,
+	req: RequestWithUser,
 	res: Response,
 	next: NextFunction,
 	userModel: Model<UserDocument, UserStaticMethods>,
@@ -241,8 +206,6 @@ export const updateApiKeyController = async (
 	try {
 		const { keyId } = req.params;
 		const { keyUpdatesDetails }: z.infer<typeof updateApiKeySchema> = req.body;
-		// Note: keyId above comes from the URL (:keyId), NOT the body — no
-		// collision with the body alias destructure further down.
 		const keyIdStr: string = String(keyId);
 		if (!keyId || !keyUpdatesDetails) {
 			return res
@@ -257,15 +220,11 @@ export const updateApiKeyController = async (
 				.json(standardResponse(false, "Invalid keyId format"));
 		}
 
-		if (!req.cookies.acToken) {
+		// AUTH-L4: use req.userID set by the upstream auth middleware
+		const userId = req.userID;
+		if (!userId) {
 			return res.status(401).json(standardResponse(false, "Unauthorized"));
 		}
-		const decoded = jwt.verify(
-			req.cookies.acToken,
-			config.ACCESS_TOKEN_JWT_SECRET,
-		) as JwtPayload;
-
-		const userId = decoded.id;
 
 		const apiKey = await apiKeyModel
 			.findOneAndUpdate(
@@ -286,4 +245,3 @@ export const updateApiKeyController = async (
 		next(error);
 	}
 };
-
