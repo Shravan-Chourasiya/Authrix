@@ -9,5 +9,5 @@ statuscodes.md
 session*.md
 dbresetScript.ts
 dist/*
-scripts/
+/scripts/
 metrics-pipeline-guide.md

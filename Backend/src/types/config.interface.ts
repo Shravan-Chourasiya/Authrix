@@ -27,4 +27,5 @@ export interface Config {
 	RAZORPAY_WEBHOOK_SECRET: string;
 	TOTP_ENC_KEY: string;
 	APP_NAME: string;
+	API_KEY_PEPPER: string;
 }

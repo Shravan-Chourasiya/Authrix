@@ -32,7 +32,7 @@ npm run dev
 
 The server listens on `http://localhost:3000` by default.
 
-> **API keys:** Keys created before v2 (format `tk_<env>_<publicId>_<secret>`) must be recreated — old bcrypt-hashed keys are rejected.
+> **Local-only helper:** `dbresetScript.ts` is gitignored. Run `npm run clear` only if you have this file locally.
 
 ### Scripts
 
