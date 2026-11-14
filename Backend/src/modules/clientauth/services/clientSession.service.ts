@@ -48,7 +48,9 @@ export async function rotateClientRefreshToken(
 					userAgent: input.userAgent.slice(0, 512),
 					ip: input.ip.slice(0, 64),
 				},
-				$addToSet: { usedRefreshHashes: parsedToken.hash },
+				$push: {
+					usedRefreshHashes: { $each: [parsedToken.hash], $slice: -50 },
+				},
 			},
 			{ new: true },
 		)

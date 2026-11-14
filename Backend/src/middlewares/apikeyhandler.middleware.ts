@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
+import { config } from "../configs/app.config.js";
 import { standardResponse } from "../utils/apiResponse.utils.js";
 import {
 	ApiKeyDocument,
@@ -8,13 +9,16 @@ import {
 
 type RequestWithApiOwner = Request & {
 	apiOwnerId?: string;
-	apiKeyId?:   string;
-	apiKeyDoc?:  ApiKeyDocument;
+	apiKeyId?: string;
+	apiKeyDoc?: ApiKeyDocument;
 };
 
 // Generic 401 used for every "key not found / wrong secret / malformed" case
 // so timing and response body give no information about which check failed.
-const GENERIC_401 = standardResponse(false, "Unauthorized: Invalid or revoked API key");
+const GENERIC_401 = standardResponse(
+	false,
+	"Unauthorized: Invalid or revoked API key",
+);
 
 /**
  * Parse a v2 key of the form  tk_<env>_<publicId>_<secret>
@@ -25,7 +29,7 @@ function parseApiKey(raw: string): { publicId: string; secret: string } | null {
 	const parts = raw.split("_");
 	if (parts.length !== 4 || parts[0] !== "tk") return null;
 	const publicId = parts[2];
-	const secret   = parts[3];
+	const secret = parts[3];
 	if (!publicId || !secret) return null;
 	return { publicId, secret };
 }
@@ -40,7 +44,9 @@ export const apikeyHandlerFunction = async (
 
 	if (!rawKey || typeof rawKey !== "string") {
 		res.locals.errorCode = "MISSING_KEY";
-		return res.status(401).json(standardResponse(false, "Unauthorized: API key is missing"));
+		return res
+			.status(401)
+			.json(standardResponse(false, "Unauthorized: API key is missing"));
 	}
 
 	const parsed = parseApiKey(rawKey);
@@ -64,7 +70,7 @@ export const apikeyHandlerFunction = async (
 
 	// Verify secret with HMAC-SHA256 + timingSafeEqual BEFORE any status check
 	// so we don't leak whether a key exists via timing (KEY-H1)
-	const pepper = process.env.API_KEY_PEPPER ?? "";
+	const pepper = config.API_KEY_PEPPER;
 	const presented = Buffer.from(
 		crypto.createHmac("sha256", pepper).update(secret).digest("hex"),
 	);
@@ -82,15 +88,21 @@ export const apikeyHandlerFunction = async (
 	// Only AFTER secret matches do we check revocation / expiry / blacklist
 	if (apiKeyDoc.isRevoked || apiKeyDoc.keyStatus === "revoked") {
 		res.locals.errorCode = "REVOKED_KEY";
-		return res.status(401).json(standardResponse(false, "Unauthorized: API key has been revoked"));
+		return res
+			.status(401)
+			.json(standardResponse(false, "Unauthorized: API key has been revoked"));
 	}
 	if (apiKeyDoc.isBlacklisted || apiKeyDoc.keyStatus === "blacklisted") {
 		res.locals.errorCode = "BLACKLISTED_KEY";
-		return res.status(401).json(standardResponse(false, "Unauthorized: API key is blacklisted"));
+		return res
+			.status(401)
+			.json(standardResponse(false, "Unauthorized: API key is blacklisted"));
 	}
 	if (apiKeyDoc.expiresAt && new Date() > apiKeyDoc.expiresAt) {
 		res.locals.errorCode = "KEY_EXPIRED";
-		return res.status(401).json(standardResponse(false, "Unauthorized: API key has expired"));
+		return res
+			.status(401)
+			.json(standardResponse(false, "Unauthorized: API key has expired"));
 	}
 	if (apiKeyDoc.keyStatus !== "active") {
 		res.locals.errorCode = "INVALID_KEY";
@@ -98,8 +110,8 @@ export const apikeyHandlerFunction = async (
 	}
 
 	req.apiOwnerId = apiKeyDoc.userId.toString();
-	req.apiKeyId   = String((apiKeyDoc._id as { toString(): string }).toString());
-	req.apiKeyDoc  = apiKeyDoc;
+	req.apiKeyId = String((apiKeyDoc._id as { toString(): string }).toString());
+	req.apiKeyDoc = apiKeyDoc;
 
 	next();
 };

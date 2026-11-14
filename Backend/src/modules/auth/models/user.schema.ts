@@ -400,10 +400,17 @@ userSchema.methods.comparePassword = async function (
 userSchema.methods.isPasswordReused = async function (
 	newPassword: string,
 ): Promise<boolean> {
-	if (!this.lastPassword) {
-		return false;
+	// Compare against current passwordHash
+	if (this.passwordHash) {
+		const matchesCurrent = await bcrypt.compare(newPassword, this.passwordHash);
+		if (matchesCurrent) return true;
 	}
-	return bcrypt.compare(newPassword, this.lastPassword);
+	// Compare against lastPassword
+	if (this.lastPassword) {
+		const matchesLast = await bcrypt.compare(newPassword, this.lastPassword);
+		if (matchesLast) return true;
+	}
+	return false;
 };
 
 // Increment failed login attempts
