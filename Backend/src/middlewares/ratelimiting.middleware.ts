@@ -13,6 +13,7 @@ import { APP_REDIS_PREFIXES } from "../constants.js";
 
 type RequestWithUser = Request & {
 	userID?: string;
+	apiKeyId?: string;
 };
 
 // Hash email for privacy in Redis keys
@@ -105,7 +106,9 @@ export const otpGenerationLimiter = rateLimit({
 		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_OTP_GENERATION,
 	}),
 	keyGenerator: (req) => {
-		const email = req.body.email?.toLowerCase();
+		// RL-L1: guard against undefined body (Express 5 body parser not matched)
+		const rawEmail = (req.body as Record<string, unknown> | undefined)?.email;
+		const email = typeof rawEmail === "string" ? rawEmail.toLowerCase() : null;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
 		return email ? `email:${hashEmail(email)}` : `ip:${ip}`;
 	},
@@ -123,7 +126,9 @@ export const otpVerificationLimiter = rateLimit({
 		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_OTP_VERIFICATION,
 	}),
 	keyGenerator: (req) => {
-		const email = req.body.email?.toLowerCase();
+		// RL-L1: guard against undefined body (Express 5 body parser not matched)
+		const rawEmail = (req.body as Record<string, unknown> | undefined)?.email;
+		const email = typeof rawEmail === "string" ? rawEmail.toLowerCase() : null;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
 		return email ? `email:${hashEmail(email)}` : `ip:${ip}`;
 	},
@@ -200,10 +205,10 @@ export const generalApiKeyLimiter = rateLimit({
 		sendCommand,
 		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_GENERAL_APIKEY,
 	}),
-	keyGenerator: (req) => {
-		const acToken = req.cookies.acToken?.toLowerCase();
+	keyGenerator: (req: RequestWithUser) => {
+		const userID = req.userID;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
-		return acToken ? `token:${hashEmail(acToken)}` : `ip:${ip}`;
+		return userID ? `user:${userID}` : `ip:${ip}`;
 	},
 	handler: rateLimitHandler,
 });
@@ -218,10 +223,10 @@ export const apiCreationLimiter = rateLimit({
 		sendCommand,
 		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_APIKEY_CREATION,
 	}),
-	keyGenerator: (req) => {
-		const acToken = req.cookies.acToken?.toLowerCase();
+	keyGenerator: (req: RequestWithUser) => {
+		const userID = req.userID;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
-		return acToken ? `token:${hashEmail(acToken)}` : `ip:${ip}`;
+		return userID ? `user:${userID}` : `ip:${ip}`;
 	},
 	handler: rateLimitHandler,
 	skipSuccessfulRequests: true, // Only count failed creation attempts
@@ -237,10 +242,10 @@ export const apiKeyUpdateLimiter = rateLimit({
 		sendCommand,
 		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_APIKEY_UPDATE,
 	}),
-	keyGenerator: (req) => {
-		const acToken = req.cookies.acToken?.toLowerCase();
+	keyGenerator: (req: RequestWithUser) => {
+		const userID = req.userID;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
-		return acToken ? `token:${hashEmail(acToken)}` : `ip:${ip}`;
+		return userID ? `user:${userID}` : `ip:${ip}`;
 	},
 	handler: rateLimitHandler,
 	skipSuccessfulRequests: true, // Only count failed verifications
@@ -256,10 +261,10 @@ export const apikeyUsageLimiter = rateLimit({
 		sendCommand,
 		prefix: APP_REDIS_PREFIXES.RATE_LIMIT_APIKEY_USAGE,
 	}),
-	keyGenerator: (req) => {
-		const apikey = req.headers["x-api-key"] as string | undefined;
+	keyGenerator: (req: RequestWithUser) => {
+		const apiKeyId = req.apiKeyId;
 		const ip = ipKeyGenerator((req.ip as string) || "unknown");
-		return apikey ? `apikey:${apikey}` : `ip:${ip}`;
+		return apiKeyId ? `keyid:${apiKeyId}` : `ip:${ip}`;
 	},
 	handler: rateLimitHandler,
 });

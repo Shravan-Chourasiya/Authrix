@@ -89,8 +89,7 @@ export function createSiteAdminRouter({
 	router.post(
 		"/users/create",
 		ZodValidatorMiddleware(adminCreateUserSchema),
-		(req, res, next) =>
-			usersController.createUser(req, res, next, userModel),
+		(req, res, next) => usersController.createUser(req, res, next, userModel),
 	);
 
 	router.patch(
@@ -103,7 +102,13 @@ export function createSiteAdminRouter({
 		"/users/:userId/force-password-reset",
 		ZodValidatorMiddleware(forcePasswordResetSchema),
 		(req, res, next) =>
-			usersController.forcePasswordReset(req, res, next, userModel, sessionModel),
+			usersController.forcePasswordReset(
+				req,
+				res,
+				next,
+				userModel,
+				sessionModel,
+			),
 	);
 
 	router.patch(
@@ -153,88 +158,133 @@ export function createSiteAdminRouter({
 		}),
 	);
 
-	router.post("/users/:userId/api-keys", (req, res, next) =>
-		apiKeysController.createUserApiKey(req, res, next, {
-			userModel,
-			apiKeyModel,
-		}),
+	router.post(
+		"/users/:userId/api-keys",
+		requireRole("admin"),
+		(req, res, next) =>
+			apiKeysController.createUserApiKey(req, res, next, {
+				userModel,
+				apiKeyModel,
+			}),
 	);
 
-	router.delete("/api-keys/:keyId", (req, res, next) =>
+	router.delete("/api-keys/:keyId", requireRole("admin"), (req, res, next) =>
 		apiKeysController.deleteApiKey(req, res, next, { userModel, apiKeyModel }),
 	);
-	router.patch("/api-keys/:keyId/restore", (req, res, next) =>
-		apiKeysController.restoreApiKey(req, res, next, { userModel, apiKeyModel }),
+	router.patch(
+		"/api-keys/:keyId/restore",
+		requireRole("admin"),
+		(req, res, next) =>
+			apiKeysController.restoreApiKey(req, res, next, {
+				userModel,
+				apiKeyModel,
+			}),
 	);
 
-	router.patch("/api-keys/:keyId/modify", (req, res, next) =>
-		apiKeysController.modifyApiKey(req, res, next, { userModel, apiKeyModel }),
+	router.patch(
+		"/api-keys/:keyId/modify",
+		requireRole("admin"),
+		(req, res, next) =>
+			apiKeysController.modifyApiKey(req, res, next, {
+				userModel,
+				apiKeyModel,
+			}),
 	);
 
-	router.patch("/api-keys/:keyId/rotate", (req, res, next) =>
-		apiKeysController.rotateApiKey(req, res, next, { userModel, apiKeyModel }),
+	router.patch(
+		"/api-keys/:keyId/rotate",
+		requireRole("admin"),
+		(req, res, next) =>
+			apiKeysController.rotateApiKey(req, res, next, {
+				userModel,
+				apiKeyModel,
+			}),
 	);
 
-	router.patch("/api-keys/:keyId/whitelist", (req, res, next) =>
-		apiKeysController.whitelistApiKey(req, res, next, {
-			userModel,
-			apiKeyModel,
-		}),
+	router.patch(
+		"/api-keys/:keyId/whitelist",
+		requireRole("admin"),
+		(req, res, next) =>
+			apiKeysController.whitelistApiKey(req, res, next, {
+				userModel,
+				apiKeyModel,
+			}),
 	);
 
 	// ── Subscription nested under user ─────────────────────────────────────────
-	router.post("/users/subscription", (req, res, next) =>
+	router.post("/users/subscription", requireRole("admin"), (req, res, next) =>
 		subscriptionsController.createUserSubscription(req, res, next, {
 			userModel,
 			subscriptionModel,
 		}),
 	);
 
-	router.delete("/users/:userId/subscription/delete", (req, res, next) =>
-		subscriptionsController.deleteUserSubscription(req, res, next, {
-			userModel,
-			subscriptionModel,
-		}),
+	router.delete(
+		"/users/:userId/subscription/delete",
+		requireRole("admin"),
+		(req, res, next) =>
+			subscriptionsController.deleteUserSubscription(req, res, next, {
+				userModel,
+				subscriptionModel,
+			}),
 	);
-	router.patch("/users/:userId/subscription/blacklist", (req, res, next) =>
-		subscriptionsController.blacklistUserSubscription(req, res, next, {
-			userModel,
-			subscriptionModel,
-		}),
+	router.patch(
+		"/users/:userId/subscription/blacklist",
+		requireRole("admin"),
+		(req, res, next) =>
+			subscriptionsController.blacklistUserSubscription(req, res, next, {
+				userModel,
+				subscriptionModel,
+			}),
 	);
-	router.patch("/users/:userId/subscription/suspend", (req, res, next) =>
-		subscriptionsController.suspendUserSubscription(req, res, next, {
-			userModel,
-			subscriptionModel,
-		}),
-	);
-
-	router.patch("/users/:userId/subscription/restore", (req, res, next) =>
-		subscriptionsController.restoreUserSubscription(req, res, next, {
-			userModel,
-			subscriptionModel,
-		}),
-	);
-
-	router.patch("/users/:userId/subscription/extend", (req, res, next) =>
-		subscriptionsController.extendUserTrial(req, res, next, {
-			userModel,
-			subscriptionModel,
-		}),
+	router.patch(
+		"/users/:userId/subscription/suspend",
+		requireRole("admin"),
+		(req, res, next) =>
+			subscriptionsController.suspendUserSubscription(req, res, next, {
+				userModel,
+				subscriptionModel,
+			}),
 	);
 
-	router.patch("/users/:userId/subscription/expire", (req, res, next) =>
-		subscriptionsController.expireUserSubscription(req, res, next, {
-			userModel,
-			subscriptionModel,
-		}),
+	router.patch(
+		"/users/:userId/subscription/restore",
+		requireRole("admin"),
+		(req, res, next) =>
+			subscriptionsController.restoreUserSubscription(req, res, next, {
+				userModel,
+				subscriptionModel,
+			}),
 	);
 
-	router.patch("/users/:userId/subscription/change-plan", (req, res, next) =>
-		subscriptionsController.changeUserSubscriptionTier(req, res, next, {
-			userModel,
-			subscriptionModel,
-		}),
+	router.patch(
+		"/users/:userId/subscription/extend",
+		requireRole("admin"),
+		(req, res, next) =>
+			subscriptionsController.extendUserTrial(req, res, next, {
+				userModel,
+				subscriptionModel,
+			}),
+	);
+
+	router.patch(
+		"/users/:userId/subscription/expire",
+		requireRole("admin"),
+		(req, res, next) =>
+			subscriptionsController.expireUserSubscription(req, res, next, {
+				userModel,
+				subscriptionModel,
+			}),
+	);
+
+	router.patch(
+		"/users/:userId/subscription/change-plan",
+		requireRole("admin"),
+		(req, res, next) =>
+			subscriptionsController.changeUserSubscriptionTier(req, res, next, {
+				userModel,
+				subscriptionModel,
+			}),
 	);
 
 	router.get("/users/:userId/subscription/", (req, res, next) =>
@@ -246,6 +296,7 @@ export function createSiteAdminRouter({
 
 	router.patch(
 		"/users/:userId/subscription/modify",
+		requireRole("admin"),
 		ZodValidatorMiddleware(modifySubscriptionSchema),
 		(req, res, next) =>
 			subscriptionsController.modifyUserSubscription(req, res, next, {

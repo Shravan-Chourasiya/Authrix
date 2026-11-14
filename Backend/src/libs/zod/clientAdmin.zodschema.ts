@@ -1,8 +1,5 @@
 import z from "zod";
-import {
-	emailSchema,
-	passwordSchema,
-} from "./auth.zodschema.js";
+import { emailSchema, passwordSchema } from "./auth.zodschema.js";
 
 const clientRoleSchema = z.enum(["admin", "moderator", "user"]);
 const clientStatusSchema = z.enum(["active", "suspended"]);
@@ -25,7 +22,10 @@ const adminProfileSchema = z
 			.string()
 			.refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date")
 			.optional(),
-		phoneNumber: z.string().regex(/^\+?[1-9]\d{1,14}$/).optional(),
+		phoneNumber: z
+			.string()
+			.regex(/^\+?[1-9]\d{1,14}$/)
+			.optional(),
 	})
 	.strict()
 	.refine((profile) => Object.keys(profile).length > 0, {
@@ -46,9 +46,12 @@ const adminEditableUserFields = z
 		status: clientStatusSchema.optional(),
 	})
 	.strict()
-	.refine((fields) => Object.values(fields).some((value) => value !== undefined), {
-		message: "At least one editable field is required",
-	});
+	.refine(
+		(fields) => Object.values(fields).some((value) => value !== undefined),
+		{
+			message: "At least one editable field is required",
+		},
+	);
 
 export const adminModifyUserSchema = z
 	.object({
@@ -88,7 +91,10 @@ export const adminSetUserPasswordSchema = z
 export const adminUserListQuerySchema = z
 	.object({
 		limit: z.coerce.number().int().min(1).max(100).default(50),
-		cursor: z.string().regex(/^[0-9a-f]{24}$/i).optional(),
+		cursor: z
+			.string()
+			.regex(/^[0-9a-f]{24}$/i)
+			.optional(),
 	})
 	.strict();
 
@@ -96,7 +102,10 @@ export const adminFilteredUserListQuerySchema = z
 	.object({
 		status: clientUserStatusFilterSchema,
 		limit: z.coerce.number().int().min(1).max(100).default(50),
-		cursor: z.string().regex(/^[0-9a-f]{24}$/i).optional(),
+		cursor: z
+			.string()
+			.regex(/^[0-9a-f]{24}$/i)
+			.optional(),
 	})
 	.strict();
 
@@ -128,6 +137,14 @@ export const tenantPostgresConnectionSchema = z
 				} catch {
 					return false;
 				}
-			}, "A PostgreSQL connection URL is required"),
+			}, "A PostgreSQL connection URL is required")
+			.refine((value) => {
+				try {
+					const parsed = new URL(value);
+					return !parsed.search && !parsed.hash;
+				} catch {
+					return false;
+				}
+			}, "Connection URL must not contain query parameters"),
 	})
 	.strict();

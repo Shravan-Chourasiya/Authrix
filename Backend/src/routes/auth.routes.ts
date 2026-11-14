@@ -151,7 +151,7 @@ export function createAuthRouter({
 
 	router.patch(
 		"/account",
-		accessTokenHandler,
+		strictAuthHandler,
 		ZodValidatorMiddleware(updateDetailsSchema),
 		(req, res, next) =>
 			authControllers.updateDetailsController(req, res, next, userModel),
@@ -189,15 +189,12 @@ export function createAuthRouter({
 			authControllers.updateProfile(req, res, next, userModel),
 	);
 
-	router.post(
-		"/account/2fa/enable",
-		accessTokenHandler,
-		(req: any, res, next) =>
-			authControllers.enable2FAController(req, res, next, userModel),
+	router.post("/account/2fa/enable", strictAuthHandler, (req: any, res, next) =>
+		authControllers.enable2FAController(req, res, next, userModel),
 	);
 	router.post(
 		"/account/2fa/confirm",
-		accessTokenHandler,
+		strictAuthHandler,
 		ZodValidatorMiddleware(totpSchema),
 		(req: any, res, next) =>
 			authControllers.confirm2FAController(req, res, next, userModel),
@@ -218,7 +215,7 @@ export function createAuthRouter({
 	);
 	router.post(
 		"/account/2fa/disable",
-		accessTokenHandler,
+		strictAuthHandler,
 		twoFAVerifyLimiter,
 		ZodValidatorMiddleware(disable2FASchema),
 		(req: any, res, next) =>
@@ -226,7 +223,7 @@ export function createAuthRouter({
 	);
 	router.post(
 		"/account/2fa/backup-codes/regenerate",
-		accessTokenHandler,
+		strictAuthHandler,
 		twoFAVerifyLimiter,
 		ZodValidatorMiddleware(regenerateBackupCodesSchema),
 		(req, res, next) =>
@@ -240,7 +237,7 @@ export function createAuthRouter({
 
 	router.post(
 		"/account/phone",
-		accessTokenHandler,
+		strictAuthHandler,
 		ZodValidatorMiddleware(phoneNumberSchema),
 		(req, res, next) =>
 			authControllers.setPhoneNumberController(req, res, next),
@@ -248,7 +245,7 @@ export function createAuthRouter({
 
 	router.post(
 		"/account/phone/verify",
-		accessTokenHandler,
+		strictAuthHandler,
 		ZodValidatorMiddleware(phoneVerificationSchema),
 		(req, res, next) =>
 			authControllers.verifyPhoneController(req, res, next, userModel),

@@ -7,7 +7,10 @@ import {
 	apiKeyUpdateLimiter,
 	generalApiKeyLimiter,
 } from "../middlewares/ratelimiting.middleware.js";
-import { accessTokenHandlerFunction } from "../middlewares/tokenhandler.middleware.js";
+import {
+	accessTokenHandlerFunction,
+	strictAuthHandlerFunction,
+} from "../middlewares/tokenhandler.middleware.js";
 import { createMiddlewareWrapper } from "../utils/middlewareWrapper.js";
 import { asyncErrorHandler } from "../utils/asynchandler.utils.js";
 import { ZodValidatorMiddleware } from "../middlewares/zodvalidation.middleware.js";
@@ -28,11 +31,18 @@ export function createApiKeyRouter({
 		accessTokenHandlerFunction,
 		asyncErrorHandler,
 	);
+	// AUTH-L1: mutating routes (create/update/delete) use strictAuthHandler so
+	// a revoked session is rejected immediately rather than up to 10 min later.
+	const strictAuthHandler = createMiddlewareWrapper(
+		sessionModel,
+		strictAuthHandlerFunction,
+		asyncErrorHandler,
+	);
 	const router = Router();
 
 	router.post(
 		"/",
-		accessTokenHandler,
+		strictAuthHandler,
 		apiCreationLimiter,
 		ZodValidatorMiddleware(apiKeyCreationSchema),
 		(req, res, next) =>
@@ -57,7 +67,7 @@ export function createApiKeyRouter({
 
 	router.patch(
 		"/:keyId",
-		accessTokenHandler,
+		strictAuthHandler,
 		apiKeyUpdateLimiter,
 		ZodValidatorMiddleware(updateApiKeySchema),
 		(req, res, next) =>
@@ -72,7 +82,7 @@ export function createApiKeyRouter({
 
 	router.delete(
 		"/:keyId",
-		accessTokenHandler,
+		strictAuthHandler,
 		generalApiKeyLimiter,
 		(req, res, next) =>
 			apiKeyController.deleteApiKeyController(
