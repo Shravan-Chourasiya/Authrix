@@ -34,16 +34,17 @@ Object.assign(process.env, {
 	RAZORPAY_KEY_SECRET: "phase10-test-razorpay-key-secret",
 	RAZORPAY_WEBHOOK_SECRET: "phase10-test-webhook-secret",
 	TOTP_ENC_KEY: Buffer.alloc(32, 3).toString("base64"),
+	API_KEY_PEPPER: process.env.API_KEY_PEPPER || "a".repeat(64),
 });
 
-const { assignUserRole, getAllUsers, userAction } = await import(
-	"./users.controller.js"
-);
-const { createAdminMetricsMiddleware } = await import(
-	"../../../middlewares/adminMetricsCollector.middleware.js"
-);
-const { createRequireRole } = await import("../utils/siteAdminController.utils.js");
-const { createSiteAdminRouter } = await import("../../../routes/siteAdmin.routes.js");
+const { assignUserRole, getAllUsers, userAction } =
+	await import("./users.controller.js");
+const { createAdminMetricsMiddleware } =
+	await import("../../../middlewares/adminMetricsCollector.middleware.js");
+const { createRequireRole } =
+	await import("../utils/siteAdminController.utils.js");
+const { createSiteAdminRouter } =
+	await import("../../../routes/siteAdmin.routes.js");
 const {
 	adminCreateUserSchema,
 	adminUsersQuerySchema,
@@ -172,7 +173,10 @@ void test("user admin routes include userId before the generic user route", () =
 		"/users/:userId/assign-role",
 	]) {
 		assert.ok(paths.indexOf(path) >= 0, `${path} is registered`);
-		assert.ok(paths.indexOf(path) < genericUserRoute, `${path} precedes generic route`);
+		assert.ok(
+			paths.indexOf(path) < genericUserRoute,
+			`${path} precedes generic route`,
+		);
 		assert.equal(routes[paths.indexOf(path)]?.methods.patch, true);
 	}
 });
@@ -207,7 +211,10 @@ void test("site-admin create and modify inputs reject unsafe fields and weak pas
 		false,
 	);
 	assert.equal(adminUsersQuerySchema.safeParse({ limit: "100" }).success, true);
-	assert.equal(adminUsersQuerySchema.safeParse({ limit: "101" }).success, false);
+	assert.equal(
+		adminUsersQuerySchema.safeParse({ limit: "101" }).success,
+		false,
+	);
 });
 
 void test("router role middleware rejects a non-moderator account", async () => {
@@ -254,7 +261,9 @@ void test("moderators cannot suspend an administrator", async () => {
 		responseState.response,
 		() => {},
 		userModel.model,
-		{ revokeAllUserSessions: async () => {} } as unknown as SessionStaticMethods,
+		{
+			revokeAllUserSessions: async () => {},
+		} as unknown as SessionStaticMethods,
 	);
 
 	assert.equal(responseState.statusCode, 403);
@@ -276,13 +285,20 @@ void test("the last active administrator cannot be demoted", async () => {
 	const responseState = createResponse();
 
 	await assignUserRole(
-		siteAdminRequest("admin", "last-admin", { userId: "last-admin" }, {
-			role: "moderator",
-		}),
+		siteAdminRequest(
+			"admin",
+			"last-admin",
+			{ userId: "last-admin" },
+			{
+				role: "moderator",
+			},
+		),
 		responseState.response,
 		() => {},
 		userModel.model,
-		{ revokeAllUserSessions: async () => {} } as unknown as SessionStaticMethods,
+		{
+			revokeAllUserSessions: async () => {},
+		} as unknown as SessionStaticMethods,
 	);
 
 	assert.equal(responseState.statusCode, 409);
@@ -304,9 +320,14 @@ void test("role changes revoke target sessions", async () => {
 	const responseState = createResponse();
 
 	await assignUserRole(
-		siteAdminRequest("admin", "developer-target", {
-			userId: "developer-target",
-		}, { role: "moderator" }),
+		siteAdminRequest(
+			"admin",
+			"developer-target",
+			{
+				userId: "developer-target",
+			},
+			{ role: "moderator" },
+		),
 		responseState.response,
 		() => {},
 		userModel.model,
@@ -339,9 +360,14 @@ void test("suspension revokes sessions and stores target and safe field changes"
 	let revokedUserId: string | undefined;
 	let event: Record<string, unknown> | undefined;
 	const responseState = createResponse();
-	const request = siteAdminRequest("admin", "regular-user", {
-		userId: "regular-user",
-	}, { action: "suspend" });
+	const request = siteAdminRequest(
+		"admin",
+		"regular-user",
+		{
+			userId: "regular-user",
+		},
+		{ action: "suspend" },
+	);
 	const adminMetrics = createAdminMetricsMiddleware({
 		create: async (createdEvent: Record<string, unknown>) => {
 			event = createdEvent;
@@ -350,17 +376,11 @@ void test("suspension revokes sessions and stores target and safe field changes"
 	} as unknown as RawAdminEventModel);
 	adminMetrics(request, responseState.response, () => {});
 
-	await userAction(
-		request,
-		responseState.response,
-		() => {},
-		userModel.model,
-		{
-			revokeAllUserSessions: async (userId: string) => {
-				revokedUserId = userId;
-			},
-		} as SessionStaticMethods,
-	);
+	await userAction(request, responseState.response, () => {}, userModel.model, {
+		revokeAllUserSessions: async (userId: string) => {
+			revokedUserId = userId;
+		},
+	} as SessionStaticMethods);
 	responseState.emitter.emit("finish");
 	await new Promise((resolve) => setImmediate(resolve));
 
@@ -398,7 +418,10 @@ void test("user list cursor pagination caps each page and returns the next curso
 	const responseState = createResponse();
 
 	await getAllUsers(
-		{ siteAdminUser: { userId: "admin-actor", role: "admin" }, query: { limit: "1" } } as unknown as Request,
+		{
+			siteAdminUser: { userId: "admin-actor", role: "admin" },
+			query: { limit: "1" },
+		} as unknown as Request,
 		responseState.response,
 		() => {},
 		userModel,

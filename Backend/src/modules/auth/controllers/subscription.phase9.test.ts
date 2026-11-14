@@ -36,6 +36,7 @@ Object.assign(process.env, {
 	RAZORPAY_KEY_SECRET: "phase9-test-razorpay-key-secret",
 	RAZORPAY_WEBHOOK_SECRET: "phase9-test-webhook-secret",
 	TOTP_ENC_KEY: Buffer.alloc(32, 2).toString("base64"),
+	API_KEY_PEPPER: process.env.API_KEY_PEPPER || "a".repeat(64),
 });
 
 const {
@@ -43,10 +44,10 @@ const {
 	razorpayWebhookHandler,
 	verifySubscriptionPayment,
 } = await import("./subscription.controller.js");
-const { razorpayInstance } = await import("../../../services/razorpay.service.js");
-const { addCalendarMonths, SUBSCRIPTION_PLANS } = await import(
-	"../../../constants.js"
-);
+const { razorpayInstance } =
+	await import("../../../services/razorpay.service.js");
+const { addCalendarMonths, SUBSCRIPTION_PLANS } =
+	await import("../../../constants.js");
 
 type TestPaymentOrder = {
 	_id: string;
@@ -105,16 +106,15 @@ function sessionQuery<T>(promise: Promise<T>) {
 function createPaymentOrderModel(initial: TestPaymentOrder[] = []) {
 	const orders = initial;
 	let nextId = 1;
-	const matches = (
-		order: TestPaymentOrder,
-		filter: Record<string, unknown>,
-	) =>
+	const matches = (order: TestPaymentOrder, filter: Record<string, unknown>) =>
 		Object.entries(filter).every(
 			([key, value]) => order[key as keyof TestPaymentOrder] === value,
 		);
 
 	const model = {
-		async create(input: Omit<TestPaymentOrder, "_id" | "paymentId" | "paidAt">) {
+		async create(
+			input: Omit<TestPaymentOrder, "_id" | "paymentId" | "paidAt">,
+		) {
 			const order: TestPaymentOrder = {
 				...input,
 				_id: `payment-order-${nextId++}`,
@@ -172,9 +172,7 @@ function createSubscriptionModel(existing?: Record<string, unknown>) {
 		findOne() {
 			return sessionQuery(Promise.resolve(current));
 		},
-		async create(
-			input: Record<string, unknown> | Record<string, unknown>[],
-		) {
+		async create(input: Record<string, unknown> | Record<string, unknown>[]) {
 			const documents = Array.isArray(input) ? input : [input];
 			created.push(...documents);
 			return documents;
@@ -260,14 +258,22 @@ async function withRazorpayStubs<T>(
 	}
 }
 
-function signedPaymentRequest(userId: string, orderId: string, paymentId: string) {
+function signedPaymentRequest(
+	userId: string,
+	orderId: string,
+	paymentId: string,
+) {
 	const razorpaySignature = crypto
 		.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
 		.update(`${orderId}|${paymentId}`)
 		.digest("hex");
 	return {
 		userID: userId,
-		body: { razorpayOrderId: orderId, razorpayPaymentId: paymentId, razorpaySignature },
+		body: {
+			razorpayOrderId: orderId,
+			razorpayPaymentId: paymentId,
+			razorpaySignature,
+		},
 	} as unknown as Request;
 }
 

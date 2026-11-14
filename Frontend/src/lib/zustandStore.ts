@@ -57,6 +57,3 @@ export const planStore = create<PlanStore>((set) => ({
 
 // Alias used across the codebase
 export const usePlanStore = planStore;
-
-// Alias used across the codebase
-export const usePlanStore = planStore;

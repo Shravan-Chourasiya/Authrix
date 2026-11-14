@@ -1,17 +1,14 @@
 import type { NextFunction, Request, Response } from "express";
 import { Model } from "mongoose";
-import jwt, { JwtPayload } from "jsonwebtoken";
-import { config } from "../configs/app.config.js";
 import { standardResponse } from "../utils/apiResponse.utils.js";
 import { UserStaticMethods } from "../types/mongoModels/user.type.js";
 import { ApiKeyStaticMethods } from "../types/mongoModels/apikeys.type.js";
-import {
-	IRollupBucket,
-} from "../modules/metrics/types/rollupData.type.js";
+import { IRollupBucket } from "../modules/metrics/types/rollupData.type.js";
 import {
 	selectRollupTier,
 	aggregateBucketsByApiKeys,
 } from "../utils/rollupAggregations.js";
+import { verifyAccessToken } from "../utils/jwt.utils.js";
 
 type RollupModels = {
 	Rollup5m: Model<IRollupBucket>;
@@ -30,12 +27,9 @@ async function resolveUser(
 		return null;
 	}
 
-	let decoded: JwtPayload;
+	let decoded: ReturnType<typeof verifyAccessToken>;
 	try {
-		decoded = jwt.verify(
-			req.cookies.acToken,
-			config.ACCESS_TOKEN_JWT_SECRET,
-		) as JwtPayload;
+		decoded = verifyAccessToken(req.cookies.acToken);
 	} catch {
 		res
 			.status(401)
@@ -167,7 +161,10 @@ export async function getSpecificApiMetricsController(
 
 		// Ownership check — 403 to avoid leaking existence of keys not owned by caller
 		// Ensure IDs are strings to satisfy mongoose typings
-		const apiKey = await apiKeyModel.findOne({ _id: String(apiId), userId: String(user._id) });
+		const apiKey = await apiKeyModel.findOne({
+			_id: String(apiId),
+			userId: String(user._id),
+		});
 		if (!apiKey) {
 			return res.status(403).json(standardResponse(false, "Forbidden."));
 		}
@@ -201,14 +198,12 @@ export async function getSpecificApiMetricsController(
 			.sort({ bucketStart: 1 })
 			.lean();
 
-		return res
-			.status(200)
-			.json(
-				standardResponse(true, "Metrics fetched successfully.", {
-					tier,
-					buckets,
-				}),
-			);
+		return res.status(200).json(
+			standardResponse(true, "Metrics fetched successfully.", {
+				tier,
+				buckets,
+			}),
+		);
 	} catch (err) {
 		next(err);
 	}

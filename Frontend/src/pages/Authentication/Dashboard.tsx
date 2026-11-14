@@ -355,7 +355,7 @@ const Dashboard = () => {
                   </div>
                 </div>
                 <ResponsiveContainer width="100%" height={200}>
-                  <BarChart data={responseTimeData.length > 0 ? (responseFilter === 'success' ? responseTimeData.map(d => ({ time: d.time, success: d.success })) : responseFilter === 'error' ? responseTimeData.map(d => ({ time: d.time, error: d.error })) : responseTimeData) : [{ time: '00:00', success: 0, error: 0 }]}>
+                  <BarChart data={responseTimeData.length > 0 ? responseTimeData : [{ time: '00:00', success: 0, error: 0 }]}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis
                       type="category"

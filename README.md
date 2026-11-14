@@ -54,5 +54,3 @@ Run commands from the corresponding app directory:
 | Frontend | `npm run lint` | Run ESLint |
 
 Never commit real credentials. Keep local `.env` files private and use test credentials for development.
-
-**Word count: 333**

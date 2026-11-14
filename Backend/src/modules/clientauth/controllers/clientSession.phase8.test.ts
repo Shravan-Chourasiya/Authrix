@@ -3,7 +3,10 @@ import bcrypt from "bcryptjs";
 import test from "node:test";
 import type { Request, Response } from "express";
 import type { ClientSessionStaticMethods } from "../types/clientSession.type.js";
-import type { TenantStore, TenantUserRecord } from "../types/tenantStore.type.js";
+import type {
+	TenantStore,
+	TenantUserRecord,
+} from "../types/tenantStore.type.js";
 
 process.env.CLIENT_JWT_SECRET =
 	process.env.CLIENT_JWT_SECRET || "phase8-test-secret-not-for-production";
@@ -11,18 +14,48 @@ process.env.TOTP_ENC_KEY =
 	process.env.TOTP_ENC_KEY || Buffer.alloc(32, 1).toString("base64");
 process.env.RAZORPAY_WEBHOOK_SECRET =
 	process.env.RAZORPAY_WEBHOOK_SECRET || "phase8-test-webhook-secret";
+process.env.API_KEY_PEPPER = process.env.API_KEY_PEPPER || "a".repeat(64);
+// Ensure all required config vars are set so app.config.ts doesn't throw on import
+Object.assign(process.env, {
+	PORT: process.env.PORT || "3000",
+	BASE_URL: process.env.BASE_URL || "http://localhost:3000",
+	MONGO_URI: process.env.MONGO_URI || "mongodb://localhost/test",
+	DB_NAME: process.env.DB_NAME || "authrix_test",
+	CLIENT_MONGO_DB_URI:
+		process.env.CLIENT_MONGO_DB_URI || "mongodb://localhost/test",
+	CLIENT_DB_NAME: process.env.CLIENT_DB_NAME || "authrix_clients_test",
+	REFRESH_TOKEN_JWT_SECRET:
+		process.env.REFRESH_TOKEN_JWT_SECRET || "phase8-test-refresh-secret",
+	ACCESS_TOKEN_JWT_SECRET:
+		process.env.ACCESS_TOKEN_JWT_SECRET || "phase8-test-access-secret",
+	TEMPORARY_JWT_SECRET:
+		process.env.TEMPORARY_JWT_SECRET || "phase8-test-temporary-secret",
+	NODE_ENV: process.env.NODE_ENV || "test",
+	GMAIL_USER_EMAIL: process.env.GMAIL_USER_EMAIL || "test@example.com",
+	GMAIL_REFRESH_TOKEN: process.env.GMAIL_REFRESH_TOKEN || "test-refresh-token",
+	GMAIL_CLIENT_ID: process.env.GMAIL_CLIENT_ID || "test-client-id",
+	GMAIL_CLIENT_SECRET: process.env.GMAIL_CLIENT_SECRET || "test-client-secret",
+	TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID || "test-account-sid",
+	TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN || "test-auth-token",
+	TWILIO_PHONE_NUMBER: process.env.TWILIO_PHONE_NUMBER || "+10000000000",
+	OTP_SALT: process.env.OTP_SALT || "phase8-test-otp-salt",
+	API_BASE_URL: process.env.API_BASE_URL || "/api/v1/auth",
+	ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || "http://localhost:5173",
+	CLOUDINARY_URL: process.env.CLOUDINARY_URL || "cloudinary://test:test@test",
+	RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID || "rzp_test_phase8",
+	RAZORPAY_KEY_SECRET:
+		process.env.RAZORPAY_KEY_SECRET || "phase8-test-razorpay-key-secret",
+});
 
-const { deleteAccountController, loginController } = await import(
-	"./clientUser.controller.js"
-);
+const { deleteAccountController, loginController } =
+	await import("./clientUser.controller.js");
 const {
 	logoutClientSessionController,
 	refreshClientSessionController,
 	verifyClientAccessTokenController,
 } = await import("./clientSession.controller.js");
-const {
-	createClientAccessTokenMiddleware,
-} = await import("../middlewares/clientAccessToken.middleware.js");
+const { createClientAccessTokenMiddleware } =
+	await import("../middlewares/clientAccessToken.middleware.js");
 const {
 	CLIENT_TOKEN_AUDIENCE,
 	CLIENT_TOKEN_ISSUER,
@@ -30,9 +63,8 @@ const {
 	verifyClientAccessToken,
 } = await import("../utils/clientSessionTokens.utils.js");
 const { default: jwt } = await import("jsonwebtoken");
-const { getClientOtpKeyPrefix } = await import(
-	"../utils/clientUserController.utils.js"
-);
+const { getClientOtpKeyPrefix } =
+	await import("../utils/clientUserController.utils.js");
 const {
 	DeleteAccountSchema,
 	LogoutSchema,
@@ -110,7 +142,11 @@ function matchesSession(
 	filter: Record<string, unknown>,
 ): boolean {
 	for (const [key, expected] of Object.entries(filter)) {
-		if (key === "expiresAt" && typeof expected === "object" && expected !== null) {
+		if (
+			key === "expiresAt" &&
+			typeof expected === "object" &&
+			expected !== null
+		) {
 			const greaterThan = (expected as { $gt?: Date }).$gt;
 			if (greaterThan && session.expiresAt <= greaterThan) return false;
 		} else if (key === "usedRefreshHashes") {
@@ -135,22 +171,34 @@ function createSessionModel() {
 			return { _id: session._id };
 		},
 		findOne(filter: Record<string, unknown>) {
-			const matched = session && matchesSession(session, filter) ? session : null;
+			const matched =
+				session && matchesSession(session, filter) ? session : null;
 			return queryResult(matched);
 		},
 		findOneAndUpdate(
 			filter: Record<string, unknown>,
 			update: {
 				$set: Partial<TestSession>;
-				$addToSet: { usedRefreshHashes: string };
+				$push?: { usedRefreshHashes?: { $each: string[]; $slice: number } };
 			},
 		) {
 			return {
 				select: async () => {
 					if (!session || !matchesSession(session, filter)) return null;
 					Object.assign(session, update.$set);
-					if (!session.usedRefreshHashes.includes(update.$addToSet.usedRefreshHashes)) {
-						session.usedRefreshHashes.push(update.$addToSet.usedRefreshHashes);
+					// CSES-L1: service now uses $push with $each/$slice
+					if (update.$push?.usedRefreshHashes) {
+						const { $each, $slice } = update.$push.usedRefreshHashes;
+						for (const hash of $each) {
+							if (!session.usedRefreshHashes.includes(hash)) {
+								session.usedRefreshHashes.push(hash);
+							}
+						}
+						// Apply slice (keep last N entries)
+						if ($slice < 0 && session.usedRefreshHashes.length > -$slice) {
+							session.usedRefreshHashes =
+								session.usedRefreshHashes.slice($slice);
+						}
 					}
 					return session;
 				},
@@ -247,7 +295,11 @@ test("login issues a tenant-scoped JWT and hashed opaque refresh session", async
 	const user = await createTestUser();
 	const sessionState = createSessionModel();
 	const userModel = createUserModel(user);
-	const responseState = await loginTestUser(user, userModel, sessionState.model);
+	const responseState = await loginTestUser(
+		user,
+		userModel,
+		sessionState.model,
+	);
 	const responseBody = responseState.body as {
 		data: {
 			user: { id: string };
@@ -273,8 +325,14 @@ test("login issues a tenant-scoped JWT and hashed opaque refresh session", async
 	assert.equal(jwtPayload.aud, CLIENT_TOKEN_AUDIENCE);
 	assert.ok(jwtPayload.jti);
 	assert.ok(jwtPayload.exp);
-	assert.equal(sessionState.current?.refreshHash, hashRefreshToken(responseBody.data.refreshToken));
-	assert.equal(sessionState.current?.refreshHash.includes(responseBody.data.refreshToken), false);
+	assert.equal(
+		sessionState.current?.refreshHash,
+		hashRefreshToken(responseBody.data.refreshToken),
+	);
+	assert.equal(
+		sessionState.current?.refreshHash.includes(responseBody.data.refreshToken),
+		false,
+	);
 	assert.equal(responseBody.data.refreshToken.includes("."), true);
 });
 
@@ -472,10 +530,7 @@ test("account deletion revokes the authenticated user's sessions", async () => {
 });
 
 test("OTP storage prefixes are isolated by tenant", () => {
-	assert.equal(
-		getClientOtpKeyPrefix("tenant-a"),
-		"client:otp:tenant-a:",
-	);
+	assert.equal(getClientOtpKeyPrefix("tenant-a"), "client:otp:tenant-a:");
 	assert.notEqual(
 		getClientOtpKeyPrefix("tenant-a"),
 		getClientOtpKeyPrefix("tenant-b"),
@@ -483,11 +538,40 @@ test("OTP storage prefixes are isolated by tenant", () => {
 });
 
 test("authenticated client actions reject caller-supplied user IDs", () => {
-	assert.equal(UpdatePasswordSchema.safeParse({ oldPassword: password, docId: userId }).success, false);
-	assert.equal(UpdateUsernameSchema.safeParse({ newUsername: "new_name", docId: userId }).success, false);
-	assert.equal(UpdateEmailSchema.safeParse({ password, newEmail: "new@example.com", docId: userId }).success, false);
-	assert.equal(DeleteAccountSchema.safeParse({ password, docId: userId }).success, false);
-	assert.equal(VerifyCurrentEmailSchema.safeParse({ otp: "123456", docId: userId }).success, false);
-	assert.equal(VerifyUpdatePasswordSchema.safeParse({ otp: "123456", newPassword: password, docId: userId }).success, false);
+	assert.equal(
+		UpdatePasswordSchema.safeParse({ oldPassword: password, docId: userId })
+			.success,
+		false,
+	);
+	assert.equal(
+		UpdateUsernameSchema.safeParse({ newUsername: "new_name", docId: userId })
+			.success,
+		false,
+	);
+	assert.equal(
+		UpdateEmailSchema.safeParse({
+			password,
+			newEmail: "new@example.com",
+			docId: userId,
+		}).success,
+		false,
+	);
+	assert.equal(
+		DeleteAccountSchema.safeParse({ password, docId: userId }).success,
+		false,
+	);
+	assert.equal(
+		VerifyCurrentEmailSchema.safeParse({ otp: "123456", docId: userId })
+			.success,
+		false,
+	);
+	assert.equal(
+		VerifyUpdatePasswordSchema.safeParse({
+			otp: "123456",
+			newPassword: password,
+			docId: userId,
+		}).success,
+		false,
+	);
 	assert.equal(LogoutSchema.safeParse({ Id: userId }).success, false);
 });

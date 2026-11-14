@@ -1,6 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
 import { config } from "../configs/app.config.js";
-import jwt, { type JwtPayload } from "jsonwebtoken";
 import mongoose from "mongoose";
 import { redisClient } from "../configs/redis.init.js";
 import { contactUsSchema } from "../libs/zod/general.zodschema.js";
@@ -19,6 +18,7 @@ import {
 	UserDocument,
 	UserStaticMethods,
 } from "../types/mongoModels/user.type.js";
+import { verifyAccessToken } from "../utils/jwt.utils.js";
 
 export const isUserController = async (
 	req: Request,
@@ -29,10 +29,7 @@ export const isUserController = async (
 	try {
 		// This endpoint is protected by accessTokenHandler, so if we reach here, the user is verified
 		// amazonq-ignore-next-line
-		const decoded = jwt.verify(
-			req.cookies.acToken,
-			config.ACCESS_TOKEN_JWT_SECRET,
-		) as JwtPayload;
+		const decoded = verifyAccessToken(req.cookies.acToken);
 		if (!decoded) {
 			return res
 				.status(401)
@@ -106,8 +103,7 @@ export const healthCheckController = async (
 		const mongoResult = results[0];
 		const redisResult = results[1];
 
-		const dbUp =
-			mongoResult.status === "fulfilled" && mongoResult.value === 1;
+		const dbUp = mongoResult.status === "fulfilled" && mongoResult.value === 1;
 		const redisUp = redisResult.status === "fulfilled";
 
 		const checks = {
@@ -119,7 +115,8 @@ export const healthCheckController = async (
 
 		res.status(statusCode).json({
 			status: statusCode === 200 ? "OK" : "DEGRADED",
-			message: statusCode === 200 ? "Health check passed" : "Dependency check failed",
+			message:
+				statusCode === 200 ? "Health check passed" : "Dependency check failed",
 			checks,
 		});
 	} catch (error) {

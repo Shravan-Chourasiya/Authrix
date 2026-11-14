@@ -3,8 +3,14 @@ import test from "node:test";
 import type { Connection } from "mongoose";
 import type { SubscriptionStaticMethods } from "../../../types/mongoModels/subscription.type.js";
 import type { UserStaticMethods } from "../../../types/mongoModels/user.type.js";
-import type { ClientUser, ClientUserStaticMethods } from "../types/userMongo.type.js";
-import type { TenantStore, TenantUserRecord } from "../types/tenantStore.type.js";
+import type {
+	ClientUser,
+	ClientUserStaticMethods,
+} from "../types/userMongo.type.js";
+import type {
+	TenantStore,
+	TenantUserRecord,
+} from "../types/tenantStore.type.js";
 
 Object.assign(process.env, {
 	PORT: process.env.PORT || "3000",
@@ -32,10 +38,8 @@ Object.assign(process.env, {
 	TWILIO_PHONE_NUMBER: process.env.TWILIO_PHONE_NUMBER || "+10000000000",
 	OTP_SALT: process.env.OTP_SALT || "phase11-test-otp-salt",
 	API_BASE_URL: process.env.API_BASE_URL || "/api/v1/auth",
-	ALLOWED_ORIGINS:
-		process.env.ALLOWED_ORIGINS || "http://localhost:5173",
-	CLOUDINARY_URL:
-		process.env.CLOUDINARY_URL || "cloudinary://test:test@test",
+	ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || "http://localhost:5173",
+	CLOUDINARY_URL: process.env.CLOUDINARY_URL || "cloudinary://test:test@test",
 	RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID || "rzp_test_phase11",
 	RAZORPAY_KEY_SECRET:
 		process.env.RAZORPAY_KEY_SECRET || "phase11-test-razorpay-key-secret",
@@ -43,21 +47,16 @@ Object.assign(process.env, {
 		process.env.RAZORPAY_WEBHOOK_SECRET || "phase11-test-webhook-secret",
 	TOTP_ENC_KEY:
 		process.env.TOTP_ENC_KEY || Buffer.alloc(32, 3).toString("base64"),
+	API_KEY_PEPPER: process.env.API_KEY_PEPPER || "a".repeat(64),
 });
-const { createTenantStoreResolver } = await import(
-	"../services/tenantStoreResolver.service.js"
-);
+const { createTenantStoreResolver } =
+	await import("../services/tenantStoreResolver.service.js");
 const { default: mongoose } = await import("mongoose");
 const { initClientUserModel } = await import("../schemas/userMongo.schema.js");
-const {
-	DedicatedMongoStore,
-	getDedicatedCollectionName,
-	SharedMongoStore,
-} = await import("./mongoTenantStore.js");
-const {
-	testTenantPostgresConnection,
-	TenantPostgresPoolCache,
-} = await import("./postgresTenantStore.js");
+const { DedicatedMongoStore, getDedicatedCollectionName, SharedMongoStore } =
+	await import("./mongoTenantStore.js");
+const { testTenantPostgresConnection, TenantPostgresPoolCache } =
+	await import("./postgresTenantStore.js");
 
 type Filter = Record<string, unknown>;
 
@@ -135,10 +134,10 @@ class MemoryClientUserModel {
 		this.modelName = modelName;
 	}
 
-	async create(input: Partial<ClientUser> & { clientId: string; email: string }) {
-		const id = (MemoryClientUserModel.nextId++)
-			.toString(16)
-			.padStart(24, "0");
+	async create(
+		input: Partial<ClientUser> & { clientId: string; email: string },
+	) {
+		const id = (MemoryClientUserModel.nextId++).toString(16).padStart(24, "0");
 		const now = new Date();
 		const row = {
 			_id: id,
@@ -225,8 +224,7 @@ class MemoryClientUserModel {
 	async emailExists(clientId: string, email: string) {
 		return [...this.rows.values()].some(
 			(row) =>
-				row.clientId === clientId &&
-				row.email === email.toLowerCase().trim(),
+				row.clientId === clientId && row.email === email.toLowerCase().trim(),
 		);
 	}
 
@@ -252,11 +250,7 @@ class MemoryConnection {
 	readonly models = new Map<string, MemoryClientUserModel>();
 	readonly collections: string[] = [];
 
-	model(
-		modelName: string,
-		_schema: unknown,
-		collectionName: string,
-	) {
+	model(modelName: string, _schema: unknown, collectionName: string) {
 		this.collections.push(collectionName);
 		const model = new MemoryClientUserModel(modelName, collectionName);
 		this.models.set(modelName, model);
@@ -278,10 +272,7 @@ function makeSharedStore(): TenantStore {
 
 function makeDedicatedStore() {
 	const connection = new MemoryConnection();
-	const store = new DedicatedMongoStore(
-		connection as unknown as Connection,
-		4,
-	);
+	const store = new DedicatedMongoStore(connection as unknown as Connection, 4);
 	return { store, connection };
 }
 
@@ -332,13 +323,10 @@ test("shared Mongo store preserves the tenant-scoped store contract", async () =
 test("dedicated Mongo store preserves the tenant-scoped store contract", async () => {
 	const { store, connection } = makeDedicatedStore();
 	await assertTenantStoreContract(store);
-	assert.deepEqual(
-		connection.collections.slice(0, 2),
-		[
-			getDedicatedCollectionName("a".repeat(24)),
-			getDedicatedCollectionName("b".repeat(24)),
-		],
-	);
+	assert.deepEqual(connection.collections.slice(0, 2), [
+		getDedicatedCollectionName("a".repeat(24)),
+		getDedicatedCollectionName("b".repeat(24)),
+	]);
 });
 
 test("dedicated collection names are restricted to safe identifiers", () => {
