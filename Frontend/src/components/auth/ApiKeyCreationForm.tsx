@@ -1,238 +1,230 @@
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { CodeDisplay } from '@/components/ui/CodeDisplay';
 import { apiInstance } from '@/lib/axiosInstance';
 import { API_ENDPOINTS } from '@/constants';
 import { toast } from 'sonner';
+import type { ApiKeyCreationResult } from '@/types';
+
+/**
+ * Scopes are constrained by the ApiKey schema's own enum
+ * (Backend/src/modules/auth/models/apikey.schema.ts) — a value outside this list
+ * is accepted by request validation and then rejected by the database.
+ */
+const AVAILABLE_SCOPES = ['read', 'write', 'delete', 'admin'] as const;
+
+const ENVIRONMENT_OPTIONS = [
+  { value: 'development', label: 'Development' },
+  { value: 'test', label: 'Test' },
+  { value: 'production', label: 'Production' },
+];
+
+const NAME_MIN = 5;
+const NAME_MAX = 50;
+const DESCRIPTION_MIN = 10;
+const DESCRIPTION_MAX = 300;
+
+const fieldErrors = (form: {
+  name: string;
+  description: string;
+  scopes: string[];
+  allowedIPs: string;
+}): Record<string, string> => {
+  const errors: Record<string, string> = {};
+  const name = form.name.trim();
+  if (name.length < NAME_MIN || name.length > NAME_MAX) {
+    errors.name = `Name must be between ${NAME_MIN} and ${NAME_MAX} characters.`;
+  }
+  const description = form.description.trim();
+  if (
+    description.length > 0 &&
+    (description.length < DESCRIPTION_MIN || description.length > DESCRIPTION_MAX)
+  ) {
+    errors.description = `Description must be between ${DESCRIPTION_MIN} and ${DESCRIPTION_MAX} characters, or left empty.`;
+  }
+  if (form.scopes.length === 0) {
+    errors.scopes = 'Select at least one scope.';
+  }
+  const invalidIps = form.allowedIPs
+    .split(',')
+    .map((ip) => ip.trim())
+    .filter((ip) => ip.length > 0 && !/^[0-9a-fA-F:.]{3,45}$/.test(ip));
+  if (invalidIps.length > 0) {
+    errors.allowedIPs = `Not a valid address: ${invalidIps.join(', ')}`;
+  }
+  return errors;
+};
 
 interface ApiKeyCreationFormProps {
   onClose: () => void;
+  /** Called after a key is successfully created, so the list can refresh. */
   onSuccess: () => void;
 }
 
 const ApiKeyCreationForm = ({ onClose, onSuccess }: ApiKeyCreationFormProps) => {
-  const [formData, setFormData] = useState({
+  const [form, setForm] = useState({
     name: '',
     description: '',
     env: 'development' as 'production' | 'development' | 'test',
-    scopes: [] as string[],
-    allowedIPs: ''
+    scopes: ['read'] as string[],
+    allowedIPs: '',
   });
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState(false);
-  const [createdKey, setCreatedKey] = useState<string | null>(null);
+  const [created, setCreated] = useState<ApiKeyCreationResult | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
 
-  const handleScopeToggle = (scope: string) => {
-    setFormData(prev => ({
+  const toggleScope = (scope: string) => {
+    setForm((prev) => ({
       ...prev,
       scopes: prev.scopes.includes(scope)
-        ? prev.scopes.filter(s => s !== scope)
-        : [...prev.scopes, scope]
+        ? prev.scopes.filter((s) => s !== scope)
+        : [...prev.scopes, scope],
     }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!formData.name.trim() || !formData.description.trim()) {
-      toast.error('Name and description are required');
-      return;
-    }
-
-    if (formData.scopes.length === 0) {
-      toast.error('At least one scope is required');
-      return;
-    }
+    const found = fieldErrors(form);
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
 
     try {
       setCreating(true);
-      const allowedIPsArray = formData.allowedIPs
+      const allowedIPs = form.allowedIPs
         .split(',')
-        .map(ip => ip.trim())
-        .filter(ip => ip.length > 0);
+        .map((ip) => ip.trim())
+        .filter((ip) => ip.length > 0);
 
-      const response = await apiInstance.post(API_ENDPOINTS.APIKEY.CREATE, {
-        name: formData.name,
-        description: formData.description,
-        env: formData.env,
-        scopes: formData.scopes,
-        allowedIPs: allowedIPsArray
+      const res = await apiInstance.post(API_ENDPOINTS.APIKEY.CREATE, {
+        name: form.name.trim(),
+        ...(form.description.trim() ? { description: form.description.trim() } : {}),
+        env: form.env,
+        scopes: form.scopes,
+        ...(allowedIPs.length > 0 ? { allowedIPs } : {}),
       });
 
-      if (response.data?.data?.apiKey) {
-        setCreatedKey(response.data.data.apiKey);
-        toast.success(response.data?.message || 'API key created successfully!');
-      } else {
-        toast.success('API key created successfully!');
-        onSuccess();
-        onClose();
-      }
-    } catch (err: unknown) {
-      const errorMessage = err instanceof Error && 'response' in err 
-        ? (err as { response?: { data?: { message?: string } } }).response?.data?.message || 'Failed to create API key'
-        : 'Failed to create API key';
-      toast.error(errorMessage);
+      setCreated(res.data.data as ApiKeyCreationResult);
+      onSuccess();
+    } catch (err) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? 'Could not create the API key.';
+      toast.error(message);
     } finally {
       setCreating(false);
     }
   };
 
-  const handleCopyAndClose = () => {
-    if (createdKey) {
-      navigator.clipboard.writeText(createdKey);
-      toast.success('API key copied to clipboard!');
-    }
-    onSuccess();
-    onClose();
-  };
-
-  if (createdKey) {
+  // The plaintext key is returned exactly once and cannot be retrieved later.
+  if (created) {
     return (
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-        <div className="bg-white rounded-2xl p-8 max-w-2xl w-full">
-          <div className="mb-6">
-            <h3 className="text-2xl font-bold text-green-600 mb-2">API Key Created Successfully!</h3>
-            <p className="text-sm text-gray-600">Copy your API key now. You won't be able to see it again!</p>
-          </div>
+      <div className="space-y-4">
+        <div className="flex gap-3 rounded-md border border-warning/40 bg-warning-container p-3">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <p className="text-sm text-on-surface">
+            This is the only time this key will be shown. Copy it now and store it
+            somewhere safe — Authrix stores only a hash and cannot display it again.
+          </p>
+        </div>
 
-          <div className="bg-gray-50 p-4 rounded-xl mb-6">
-            <p className="text-xs text-gray-500 mb-2">Your API Key</p>
-            <p className="font-mono text-sm break-all">{createdKey}</p>
-          </div>
+        <CodeDisplay value={created.apiKey} />
 
-          <div className="flex gap-3">
-            <Button
-              onClick={handleCopyAndClose}
-              className="flex-1 bg-[#004e47] text-white hover:bg-[#004e47]/90"
-            >
-              Copy & Close
-            </Button>
-            <Button
-              onClick={() => {
-                onSuccess();
-                onClose();
-              }}
-              variant="outline"
-            >
-              Close
-            </Button>
-          </div>
+        <label className="flex items-center gap-2 text-sm text-secondary">
+          <input
+            type="checkbox"
+            checked={acknowledged}
+            onChange={(e) => setAcknowledged(e.target.checked)}
+            className="rounded border-outline"
+          />
+          I have stored this key securely
+        </label>
+
+        <div className="flex justify-end">
+          <Button onClick={onClose} disabled={!acknowledged}>
+            Done
+          </Button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl p-8 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-        <div className="flex justify-between items-center mb-6">
-          <h3 className="text-2xl font-bold">Create New API Key</h3>
-          <Button onClick={onClose} variant="ghost" size="icon">
-            <X className="w-5 h-5" />
-          </Button>
+    <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <Input
+        label="Key name"
+        value={form.name}
+        onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+        placeholder="e.g. Production API"
+        error={errors.name}
+        autoFocus
+      />
+
+      <Input
+        label="Description (optional)"
+        value={form.description}
+        onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+        placeholder="What this key is used for"
+        error={errors.description}
+      />
+
+      <Select
+        label="Environment"
+        value={form.env}
+        options={ENVIRONMENT_OPTIONS}
+        onValueChange={(value) =>
+          setForm((p) => ({ ...p, env: value as typeof p.env }))
+        }
+      />
+
+      <fieldset>
+        <legend className="mb-2 block text-sm font-medium text-on-surface">
+          Scopes
+        </legend>
+        <div className="grid grid-cols-2 gap-2">
+          {AVAILABLE_SCOPES.map((scope) => (
+            <label
+              key={scope}
+              className="flex items-center gap-2 rounded-md border border-outline-variant px-3 py-2 text-sm"
+            >
+              <input
+                type="checkbox"
+                checked={form.scopes.includes(scope)}
+                onChange={() => toggleScope(scope)}
+                className="rounded border-outline"
+              />
+              <code className="text-code text-on-surface">{scope}</code>
+            </label>
+          ))}
         </div>
+        {errors.scopes && (
+          <p role="alert" className="mt-1 text-sm text-destructive">
+            {errors.scopes}
+          </p>
+        )}
+      </fieldset>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Key Name *
-            </label>
-            <input
-              type="text"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              placeholder="My Production Key"
-              className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#004e47]"
-              disabled={creating}
-            />
-          </div>
+      <Input
+        label="Allowed IP addresses (optional)"
+        value={form.allowedIPs}
+        onChange={(e) => setForm((p) => ({ ...p, allowedIPs: e.target.value }))}
+        placeholder="203.0.113.4, 198.51.100.7"
+        hint="Comma separated. Leave empty to allow any address."
+        error={errors.allowedIPs}
+      />
 
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Description *
-            </label>
-            <textarea
-              value={formData.description}
-              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              placeholder="Describe what this key will be used for..."
-              rows={3}
-              className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#004e47]"
-              disabled={creating}
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2" htmlFor="environment-select">
-              Environment *
-            </label>
-            <select
-              id="environment-select"
-              title="Select environment"
-              value={formData.env}
-              onChange={(e) => setFormData({ ...formData, env: e.target.value as 'production' | 'development' | 'test' })}
-              className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#004e47]"
-              disabled={creating}
-            >
-              <option value="development">Development</option>
-              <option value="test">Test</option>
-              <option value="production">Production</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Scopes * (Select at least one)
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              {['read', 'write', 'delete', 'admin'].map((scope) => (
-                <label key={scope} className="flex items-center gap-2 cursor-pointer p-3 border border-gray-300 rounded-lg hover:bg-gray-50">
-                  <input
-                    type="checkbox"
-                    checked={formData.scopes.includes(scope)}
-                    onChange={() => handleScopeToggle(scope)}
-                    className="w-4 h-4 text-[#004e47] focus:ring-[#004e47]"
-                    disabled={creating}
-                  />
-                  <span className="text-sm capitalize">{scope}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Allowed IPs (Optional)
-            </label>
-            <input
-              type="text"
-              value={formData.allowedIPs}
-              onChange={(e) => setFormData({ ...formData, allowedIPs: e.target.value })}
-              placeholder="192.168.1.1, 10.0.0.1 (comma-separated)"
-              className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#004e47]"
-              disabled={creating}
-            />
-            <p className="text-xs text-gray-500 mt-1">Leave empty to allow all IPs</p>
-          </div>
-
-          <div className="flex gap-3 pt-4">
-            <Button
-              type="submit"
-              disabled={creating}
-              className="flex-1 bg-[#004e47] text-white hover:bg-[#004e47]/90"
-            >
-              {creating ? 'Creating...' : 'Create API Key'}
-            </Button>
-            <Button
-              type="button"
-              onClick={onClose}
-              disabled={creating}
-              variant="outline"
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={creating}>
+          {creating ? 'Creating…' : 'Create key'}
+        </Button>
       </div>
-    </div>
+    </form>
   );
 };
 

@@ -1,167 +1,329 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  Send,
-  MessageCircle,
-  Hash,
-  Mail,
+  ArrowRight,
+  BookOpen,
   CheckCircle2,
-  Loader2
+  CreditCard,
+  Loader2,
+  Mail,
+  Send,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { API_ENDPOINTS } from '@/constants';
 import { apiInstance } from '@/lib/axiosInstance';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/Input';
+import { Textarea } from '@/components/ui/Textarea';
+import { FadeIn } from '@/components/motion/FadeIn';
+import { Aurora } from '@/components/marketing/Aurora';
+import { MarketingCTA } from '@/components/marketing/MarketingCTA';
 import { toast } from 'sonner';
 
-const Contact: React.FC = () => {
-  const [status, setStatus] = useState<'failed' | "idle" | 'sending' | 'success'>('idle');
+type Status = 'idle' | 'sending' | 'success';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Where to go next, using destinations that actually exist in the product.
+ * These are real links, not placeholders.
+ */
+const nextSteps = [
+  {
+    icon: BookOpen,
+    title: 'Read the documentation',
+    body: 'Every authentication, API key, session and metrics endpoint the platform exposes.',
+    to: '/docs',
+    cta: 'Open docs',
+  },
+  {
+    icon: CreditCard,
+    title: 'Compare plans',
+    body: 'Start on the free plan, then move up when your key and request needs grow.',
+    to: '/pricing',
+    cta: 'View pricing',
+  },
+];
+
+export default function Contact() {
+  const [status, setStatus] = useState<Status>('idle');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     email: '',
-    message: ''
+    message: '',
   });
+
+  const handleChange = (
+    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
+  ) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFieldErrors((prev) => {
+      if (!prev[name]) return prev;
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+  };
+
+  const validate = () => {
+    const errors: Record<string, string> = {};
+
+    if (!formData.name.trim()) {
+      errors.name = 'Enter your name so we know who to reply to.';
+    }
+    if (!formData.email.trim()) {
+      errors.email = 'Enter your email address.';
+    } else if (!EMAIL_RE.test(formData.email.trim())) {
+      errors.email = 'Enter a valid email address.';
+    }
+    if (!formData.message.trim()) {
+      errors.message = 'Describe what you need help with.';
+    }
+
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+
+    if (!validate()) return;
+
     setStatus('sending');
 
-    const response = await apiInstance.post('/api/v1/user/contact-us', formData);
-    if (!response.data.success) {
-      setStatus('failed');
-      toast.error(response.data.message || 'Failed to send message. Please try again later.');
-      return;
+    try {
+      const response = await apiInstance.post(API_ENDPOINTS.GENERAL.CONTACT, {
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        message: formData.message.trim(),
+      });
+
+      if (!response.data?.success) {
+        const message =
+          response.data?.message ||
+          'We could not send your message. Please try again.';
+        setFormError(message);
+        setStatus('idle');
+        toast.error(message);
+        return;
+      }
+
+      setStatus('success');
+      setFormData({ name: '', email: '', message: '' });
+      toast.success(response.data.message || 'Message sent.');
+    } catch (err) {
+      // A rejected request (offline, 429, 5xx) must not leave the form stuck
+      // in its sending state.
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ||
+        'We could not reach the server. Check your connection and try again.';
+      setFormError(message);
+      setStatus('idle');
+      toast.error(message);
     }
-
-    setStatus('success');
-    setFormData({
-      name: '',
-      email: '',
-      message: ''
-    });
-    toast.success(response.data.message || 'Message sent successfully!');
-  };
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
   return (
-    <div className="pb-24 px-6 bg-surface min-h-screen">
-      <div className="max-w-7xl mx-auto py-20 px-6 sm:px-12 lg:px-24 bg-primary rounded-[3rem] shadow-ambient overflow-hidden relative">
-        {/* Background Accents */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-white/5 rounded-full -mr-48 -mt-48 blur-3xl"></div>
-        <div className="absolute bottom-0 left-0 w-64 h-64 bg-primary-container/20 rounded-full -ml-32 -mb-32 blur-3xl"></div>
+    <div className="relative min-h-screen overflow-hidden px-6 pb-24 pt-8 md:pt-10">
+      <Aurora />
 
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-20 items-center">
-          <div className="space-y-10">
-            <div className="space-y-4">
-              <h1 className="text-4xl md:text-6xl font-black text-on-primary leading-tight -tracking-widest">
-                Let's Build the <br />Future of Identity.
-              </h1>
-              <p className="text-on-primary/80 text-xl font-medium max-w-md">
-                Have questions about custom implementation or high-volume usage? Our engineering team is ready to assist.
-              </p>
+      <div className="relative mx-auto max-w-7xl">
+        <FadeIn>
+          <div className="mx-auto max-w-3xl text-center">
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-surface-elevated/60 px-3 py-1 text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
+              Contact
             </div>
-
-            <div className="space-y-6">
-              <div className="flex items-center gap-6 p-6 rounded-3xl bg-white/10 backdrop-blur-md border border-white/5">
-                <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center text-primary shadow-xl">
-                  <Mail className="w-7 h-7" />
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold text-on-primary">Email Support</h3>
-                  <p className="text-on-primary/60 font-medium">engineering@taskapi.com</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <a className="flex items-center justify-center gap-2 border border-on-primary/30 text-on-primary p-4 rounded-2xl font-bold text-sm hover:bg-white/10 transition-colors" href="#">
-                  <MessageCircle className="w-5 h-5" />
-                  Discord
-                </a>
-                <a className="flex items-center justify-center gap-2 border border-on-primary/30 text-on-primary p-4 rounded-2xl font-bold text-sm hover:bg-white/10 transition-colors" href="#">
-                  <Hash className="w-5 h-5" />
-                  Slack
-                </a>
-              </div>
-            </div>
+            <h1 className="font-display text-4xl font-bold tracking-tight text-gradient md:text-5xl">
+              Talk to the team behind Authrix
+            </h1>
+            <p className="mt-4 text-lg leading-relaxed text-muted-foreground">
+              Tell us what you are building and what you need from your
+              authentication layer. Messages sent here are delivered to the
+              Authrix team by email.
+            </p>
           </div>
+        </FadeIn>
 
-          <div className="bg-white p-10 rounded-[2.5rem] shadow-2xl relative overflow-hidden">
-            {status === 'success' ? (
-              <div className="py-20 flex flex-col items-center justify-center text-center space-y-6 animate-in zoom-in duration-500">
-                <div className="w-24 h-24 bg-primary/10 rounded-full flex items-center justify-center text-primary">
-                  <CheckCircle2 className="w-12 h-12" />
+        <div className="mt-16 grid gap-10 lg:grid-cols-[1fr_1.15fr] lg:items-start">
+          <FadeIn delay={0.05}>
+            <div className="space-y-6">
+              <div className="card-lift gradient-ring relative overflow-hidden rounded-2xl border border-border glass-panel p-6 md:p-8">
+                <div className="mb-5 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-primary/25 via-primary/10 to-tertiary/25 text-primary ring-1 ring-inset ring-primary/20 shadow-[0_8px_20px_var(--color-halo-primary)]">
+                  <Mail className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <div>
-                  <h2 className="text-3xl font-black text-on-surface tracking-tighter">Transmission Received</h2>
-                  <p className="text-secondary font-medium mt-2">A lead engineer will contact you shortly.</p>
-                </div>
+                <h2 className="font-display text-xl font-bold text-foreground">
+                  What to include
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                  The more context you give, the faster we can help. Mention
+                  your stack, the flows you are implementing, and any endpoint
+                  that is behaving unexpectedly.
+                </p>
+                <ul className="mt-5 space-y-2 text-sm text-muted-foreground">
+                  {[
+                    'The authentication flow you are integrating.',
+                    'Whether the question is about API keys or session handling.',
+                    'Any request or response you want us to look at.',
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-3">
+                      <CheckCircle2
+                        className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+                        aria-hidden="true"
+                      />
+                      <span className="leading-relaxed">{item}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-            ) : (
-              <div className="space-y-8">
-                <h2 className="text-3xl font-black text-on-surface tracking-tighter">Send a Request</h2>
-                <form className="space-y-6" onSubmit={handleSubmit}>
-                  <div className="space-y-2">
-                    <label className="text-xs font-black text-secondary uppercase tracking-widest pl-1">Full Name</label>
-                    <input
-                      required
+
+              <div className="grid gap-4">
+                {nextSteps.map((step) => (
+                  <Link
+                    key={step.to}
+                    to={step.to}
+                    className="card-lift group rounded-2xl border border-border bg-surface-elevated/50 p-5 transition-colors hover:border-primary/40"
+                  >
+                    <div className="flex items-start gap-4">
+                      <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                        <step.icon className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-medium text-foreground">
+                          {step.title}
+                        </h3>
+                        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                          {step.body}
+                        </p>
+                        <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-primary">
+                          {step.cta}
+                          <ArrowRight
+                            className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </FadeIn>
+
+          <FadeIn delay={0.1}>
+            <div className="gradient-ring relative overflow-hidden rounded-3xl border border-border glass-panel p-6 shadow-ambient md:p-8" data-ring="strong">
+              {status === 'success' ? (
+                <div
+                  className="flex flex-col items-center justify-center py-16 text-center"
+                  role="status"
+                >
+                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-success-container text-success">
+                    <CheckCircle2 className="h-8 w-8" aria-hidden="true" />
+                  </div>
+                  <h2 className="mt-6 font-display text-2xl font-bold text-foreground">
+                    Message sent
+                  </h2>
+                  <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    Thanks for reaching out. Your message is on its way to the
+                    Authrix team.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="mt-8"
+                    onClick={() => setStatus('idle')}
+                  >
+                    Send another message
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <h2 className="font-display text-2xl font-bold text-foreground">
+                    Send a message
+                  </h2>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    All fields are required.
+                  </p>
+
+                  {formError ? (
+                    <div
+                      role="alert"
+                      className="mt-6 rounded-xl border border-destructive/40 bg-destructive-container p-4 text-sm text-destructive"
+                    >
+                      {formError}
+                    </div>
+                  ) : null}
+
+                  <form className="mt-6 space-y-5" onSubmit={handleSubmit} noValidate>
+                    <Input
+                      label="Full name"
                       name="name"
                       value={formData.name}
                       onChange={handleChange}
-                      type="text"
-                      placeholder="Enter your full name"
-                      className="w-full bg-surface-container-low border-none rounded-2xl p-4 font-bold text-on-surface placeholder:text-outline focus:ring-2 focus:ring-primary/20 transition-shadow outline-none"
+                      autoComplete="name"
+                      placeholder="Jane Doe"
+                      error={fieldErrors.name}
+                      disabled={status === 'sending'}
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs font-black text-secondary uppercase tracking-widest pl-1">Work Email</label>
-                    <input
-                      required
+
+                    <Input
+                      label="Work email"
                       name="email"
+                      type="email"
                       value={formData.email}
                       onChange={handleChange}
-                      type="email"
-                      placeholder="your.email@company.com"
-                      className="w-full bg-surface-container-low border-none rounded-2xl p-4 font-bold text-on-surface placeholder:text-outline focus:ring-2 focus:ring-primary/20 transition-shadow  outline-none"
+                      autoComplete="email"
+                      placeholder="you@company.com"
+                      error={fieldErrors.email}
+                      disabled={status === 'sending'}
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs font-black text-secondary uppercase tracking-widest pl-1">Project Details</label>
-                    <textarea
-                      required
+
+                    <Textarea
+                      label="Project details"
                       name="message"
                       value={formData.message}
                       onChange={handleChange}
-                      rows={4}
+                      rows={5}
                       placeholder="Describe your project requirements and use case..."
-                      className="w-full bg-surface-container-low border-none rounded-2xl p-4 font-bold text-on-surface placeholder:text-outline focus:ring-2 focus:ring-primary/20 transition-shadow  outline-none resize-none"
-                    ></textarea>
-                  </div>
-                  <Button
-                    type="submit"
-                    disabled={status === 'sending'}
-                    size="lg"
-                    className="w-full text-lg"
-                  >
-                    {status === 'sending' ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin" />
-                        Transmitting...
-                      </>
-                    ) : (
-                      <>
-                        Send Message
-                        <Send className="w-5 h-5" />
-                      </>
-                    )}
-                  </Button>
-                </form>
-              </div>
-            )}
-          </div>
+                      error={fieldErrors.message}
+                      disabled={status === 'sending'}
+                    />
+
+                    <Button
+                      type="submit"
+                      size="lg"
+                      className="w-full"
+                      disabled={status === 'sending'}
+                    >
+                      {status === 'sending' ? (
+                        <>
+                          <Loader2
+                            className="h-5 w-5 animate-spin"
+                            aria-hidden="true"
+                          />
+                          Sending...
+                        </>
+                      ) : (
+                        <>
+                          Send message
+                          <Send className="h-4 w-4" aria-hidden="true" />
+                        </>
+                      )}
+                    </Button>
+                  </form>
+                </>
+              )}
+            </div>
+          </FadeIn>
         </div>
+      </div>
+
+      <div className="relative mt-24">
+        <MarketingCTA />
       </div>
     </div>
   );
-};
-
-export default Contact;
+}

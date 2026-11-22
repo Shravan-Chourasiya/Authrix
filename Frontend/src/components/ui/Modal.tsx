@@ -2,7 +2,6 @@ import * as React from "react"
 import { m, AnimatePresence } from "motion/react"
 import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { Button } from "./button"
 import { MODAL_BACKDROP, MODAL_PANEL } from "@/lib/motion"
 
 interface ModalProps {
@@ -30,6 +29,8 @@ const Modal = ({
   size = "md",
   footer,
 }: ModalProps) => {
+  const titleId = React.useId()
+
   React.useEffect(() => {
     if (!isOpen) return
     const handleEsc = (e: KeyboardEvent) => {
@@ -48,7 +49,7 @@ const Modal = ({
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <m.div
-            className="absolute inset-0 bg-on-surface/40 backdrop-blur-sm"
+            className="absolute inset-0 bg-scrim backdrop-blur-sm"
             {...MODAL_BACKDROP}
             onClick={onClose}
             aria-hidden="true"
@@ -56,6 +57,7 @@ const Modal = ({
           <m.div
             role="dialog"
             aria-modal="true"
+            aria-labelledby={title ? titleId : undefined}
             className={cn(
               "relative z-10 w-full rounded-lg border border-outline-variant bg-surface-container-lowest p-6 shadow-lg",
               sizeClasses[size]
@@ -70,7 +72,9 @@ const Modal = ({
               <X className="h-4 w-4" />
             </button>
             {title && (
-              <h2 className="text-h4 font-semibold text-on-surface">{title}</h2>
+              <h2 id={titleId} className="text-h4 font-semibold text-on-surface">
+                {title}
+              </h2>
             )}
             {description && (
               <p className="mt-1 text-sm text-secondary">{description}</p>

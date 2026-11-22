@@ -1,149 +1,283 @@
-import * as React from "react"
-import { useState, useMemo } from "react"
+import { useCallback, useState } from "react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/Badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
-import { Pagination } from "@/components/ui/Pagination"
-import { Skeleton } from "@/components/ui/Skeleton"
+import { Input } from "@/components/ui/Input"
+import { Select } from "@/components/ui/Select"
 import { EmptyState } from "@/components/ui/EmptyState"
-import { CreditCard, Filter } from "lucide-react"
-import type { SubscriptionRow } from "@/types"
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog"
+import { PageHeader } from "@/components/Layout/PageHeader"
+import { CreditCard, PauseCircle, RotateCcw, TimerOff } from "lucide-react"
+import {
+  type AdminSubscriptionDoc,
+  changeSubscriptionPlan,
+  expireSubscription,
+  getUserSubscription,
+  restoreSubscription,
+  serverMessage,
+  suspendSubscription,
+  extendSubscription,
+} from "@/lib/adminApi"
+import { formatDate } from "@/lib/metrics"
 
-const generateSubscriptions = (): SubscriptionRow[] => {
-  const statuses: ("active" | "canceled" | "past_due")[] = ["active", "canceled", "past_due"]
-  const plans: ("Free" | "Basic" | "Pro")[] = ["Free", "Basic", "Pro"]
-  const subs: SubscriptionRow[] = []
-  for (let i = 1; i <= 30; i++) {
-    subs.push({
-      id: `sub-${i}`,
-      userEmail: `user${i}@example.com`,
-      plan: plans[i % 3],
-      status: statuses[i % 3],
-      renewsAt: `2024-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`,
-      amount: plans[i % 3] === "Free" ? 0 : plans[i % 3] === "Basic" ? 5 : 15,
-    })
-  }
-  return subs
-}
+const PLAN_OPTIONS = [
+  { value: "Free", label: "Free" },
+  { value: "Basic", label: "Basic" },
+  { value: "Pro", label: "Pro" },
+]
 
-const ALL_SUBS = generateSubscriptions()
-const PAGE_SIZE = 10
-
+/**
+ * Subscriptions are read and mutated per user on the backend — there is no
+ * "list every subscription" route — so this console resolves a user first.
+ */
 const AdminSubscriptions = () => {
-  const [loading, setLoading] = useState(true)
-  const [planFilter, setPlanFilter] = useState<"all" | "Free" | "Basic" | "Pro">("all")
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "canceled" | "past_due">("all")
-  const [page, setPage] = useState(1)
+  const [userId, setUserId] = useState("")
+  const [resolvedId, setResolvedId] = useState<string | null>(null)
+  const [subscription, setSubscription] = useState<AdminSubscriptionDoc | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [plan, setPlan] = useState("Basic")
+  const [months, setMonths] = useState("1")
+  const [confirmExpire, setConfirmExpire] = useState(false)
 
-  React.useEffect(() => {
+  const lookup = useCallback(async (id: string) => {
+    const trimmed = id.trim()
+    if (!trimmed) {
+      setError("Enter the user ID whose subscription you want to manage.")
+      return
+    }
     setLoading(true)
-    const t = setTimeout(() => setLoading(false), 500)
-    return () => clearTimeout(t)
+    setError(null)
+    try {
+      const sub = await getUserSubscription(trimmed)
+      setSubscription(sub)
+      if (sub) setPlan(sub.subscriptionType)
+      setResolvedId(trimmed)
+    } catch (err) {
+      setSubscription(null)
+      setResolvedId(trimmed)
+      setError(serverMessage(err, "Could not load that subscription."))
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
-  const filtered = useMemo(() => {
-    return ALL_SUBS.filter((s) => {
-      const matchesPlan = planFilter === "all" || s.plan === planFilter
-      const matchesStatus = statusFilter === "all" || s.status === statusFilter
-      return matchesPlan && matchesStatus
-    })
-  }, [planFilter, statusFilter])
-
-  const paginated = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE
-    return filtered.slice(start, start + PAGE_SIZE)
-  }, [filtered, page])
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        <Skeleton className="h-8 w-48" />
-        {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
-      </div>
-    )
+  const runAction = async (label: string, action: () => Promise<unknown>) => {
+    if (!resolvedId) return
+    setBusy(true)
+    try {
+      await action()
+      toast.success(label)
+      await lookup(resolvedId)
+    } catch (err) {
+      toast.error(serverMessage(err, `Could not complete: ${label}`))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-h3 font-semibold text-on-surface">Subscriptions</h1>
-        <p className="text-sm text-secondary">Manage user subscriptions and billing</p>
-      </div>
+      <PageHeader
+        title="Subscriptions"
+        description="Inspect and adjust a user's plan. Actions are recorded in the admin audit log."
+      />
 
-      <div className="flex gap-4">
-        <Select
-          value={planFilter}
-          onValueChange={setPlanFilter}
-          options={[
-            { value: "all", label: "All plans" },
-            { value: "Free", label: "Free" },
-            { value: "Basic", label: "Basic" },
-            { value: "Pro", label: "Pro" },
-          ]}
-        />
-        <Select
-          value={statusFilter}
-          onValueChange={setStatusFilter}
-          options={[
-            { value: "all", label: "All statuses" },
-            { value: "active", label: "Active" },
-            { value: "canceled", label: "Canceled" },
-            { value: "past_due", label: "Past due" },
-          ]}
-        />
-      </div>
+      <form
+        className="flex flex-col gap-3 sm:flex-row sm:items-end"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void lookup(userId)
+        }}
+      >
+        <div className="flex-1">
+          <Input
+            label="User ID"
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
+            placeholder="24-character MongoDB ObjectId"
+            hint="Copy a user ID from the Users page."
+          />
+        </div>
+        <Button type="submit" disabled={loading}>
+          {loading ? "Loading…" : "Load subscription"}
+        </Button>
+      </form>
 
-      {!filtered.length ? (
+      {error && (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive-container p-6">
+          <p className="text-sm text-on-surface">{error}</p>
+        </div>
+      )}
+
+      {resolvedId === null ? (
         <EmptyState
           icon={<CreditCard className="h-10 w-10" />}
-          title="No subscriptions found"
-          description="Adjust your filters to see matching subscriptions."
+          title="Resolve a user to manage their subscription"
+          description="Subscriptions are read and changed per user, so enter a user ID above."
+        />
+      ) : !subscription ? (
+        <EmptyState
+          icon={<CreditCard className="h-10 w-10" />}
+          title="No subscription record"
+          description={`User ${resolvedId} has no subscription on file.`}
         />
       ) : (
         <>
-          <div className="rounded-lg border border-outline-variant bg-surface-container-lowest overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>User</TableHead>
-                  <TableHead>Plan</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Renews at</TableHead>
-                  <TableHead>Amount</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paginated.map((s) => (
-                  <TableRow key={s.id}>
-                    <TableCell className="font-medium">{s.userEmail}</TableCell>
-                    <TableCell>{s.plan}</TableCell>
-                    <TableCell>
-                      <Badge variant={s.status === "active" ? "active" : s.status === "canceled" ? "revoked" : "suspended"}>
-                        {s.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>{s.renewsAt}</TableCell>
-                    <TableCell>${s.amount}/mo</TableCell>
-                    <TableCell>
-                      <Button variant="ghost" size="sm">Change plan</Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <section className="space-y-4 rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-h4 font-semibold text-on-surface">
+                {subscription.subscriptionType}
+              </h2>
+              <Badge
+                variant={
+                  subscription.subscriptionStatus === "Active"
+                    ? "active"
+                    : subscription.subscriptionStatus === "Suspended"
+                      ? "suspended"
+                      : "revoked"
+                }
+              >
+                {subscription.subscriptionStatus}
+              </Badge>
+              {subscription.autoRenew && <Badge variant="neutral">auto-renew</Badge>}
+            </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-secondary">Showing {paginated.length} of {filtered.length}</span>
-            <Pagination currentPage={page} totalPages={totalPages} onPageChange={setPage} />
-          </div>
+            <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-secondary">Amount</dt>
+                <dd className="mt-1 text-sm text-on-surface">
+                  {subscription.subscriptionAmount}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-secondary">
+                  Renews / ends
+                </dt>
+                <dd className="mt-1 text-sm text-on-surface">
+                  {formatDate(subscription.subscriptionEndDate)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-secondary">
+                  Last payment
+                </dt>
+                <dd className="mt-1 text-sm text-on-surface">
+                  {subscription.paymentStatus ?? "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-secondary">
+                  Subscribed at
+                </dt>
+                <dd className="mt-1 text-sm text-on-surface">
+                  {formatDate(subscription.lastSubscribedAt)}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="space-y-4 rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+            <h2 className="text-h5 font-semibold text-on-surface">Change plan</h2>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <Select
+                label="Plan"
+                value={plan}
+                onValueChange={setPlan}
+                options={PLAN_OPTIONS}
+                className="sm:w-48"
+              />
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void runAction("Plan changed", () =>
+                    changeSubscriptionPlan(
+                      resolvedId,
+                      plan as "Free" | "Basic" | "Pro"
+                    )
+                  )
+                }
+              >
+                Apply plan
+              </Button>
+            </div>
+          </section>
+
+          <section className="space-y-4 rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+            <h2 className="text-h5 font-semibold text-on-surface">Term and status</h2>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <Input
+                label="Extend by (months)"
+                type="number"
+                min={1}
+                value={months}
+                onChange={(e) => setMonths(e.target.value)}
+                className="sm:w-48"
+              />
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void runAction("Term extended", () =>
+                    extendSubscription(resolvedId, Number(months))
+                  )
+                }
+              >
+                Extend term
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void runAction("Subscription suspended", () =>
+                    suspendSubscription(resolvedId, "Suspended by site administrator")
+                  )
+                }
+              >
+                <PauseCircle className="h-4 w-4" /> Suspend
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void runAction("Subscription restored", () =>
+                    restoreSubscription(resolvedId)
+                  )
+                }
+              >
+                <RotateCcw className="h-4 w-4" /> Restore
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={busy}
+                onClick={() => setConfirmExpire(true)}
+              >
+                <TimerOff className="h-4 w-4" /> Expire now
+              </Button>
+            </div>
+          </section>
         </>
       )}
+
+      <ConfirmDialog
+        isOpen={confirmExpire}
+        onClose={() => setConfirmExpire(false)}
+        title="Expire this subscription now?"
+        description="The user loses paid entitlements immediately. Use Restore to reverse it."
+        confirmText="Expire now"
+        onConfirm={() => {
+          if (!resolvedId) return
+          void runAction("Subscription expired", () =>
+            expireSubscription(resolvedId, "Expired by site administrator")
+          )
+        }}
+      />
     </div>
   )
 }
 
-export { AdminSubscriptions }
+export default AdminSubscriptions

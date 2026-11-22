@@ -46,7 +46,7 @@ const Profile = () => {
               onClick={() => navigate(-1)}
               variant="ghost"
               size="icon"
-              className="text-gray-600 hover:text-[#004e47]"
+              className="text-secondary transition-colors hover:text-primary"
             >
               <ArrowLeft className="w-5 h-5" />
             </Button>

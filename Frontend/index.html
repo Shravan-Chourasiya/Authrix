@@ -3,13 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TaskAPI — API-First Authentication for Modern Developers</title>
-    <meta name="description" content="Secure, scalable authentication built for the API-first era. JWT tokens, email verification, session management — all through clean REST endpoints." />
-    <meta name="keywords" content="API authentication, REST API auth, JWT, developer auth, TaskAPI" />
-    <meta property="og:title" content="TaskAPI — API-First Authentication" />
-    <meta property="og:description" content="Secure, scalable auth that developers actually want to use. Zero friction, maximum control." />
+    <title>Authrix — API-first authentication and authorization</title>
+    <meta
+      name="description"
+      content="Authrix provides account authentication, scoped API keys with IP allow-lists, role-based access and per-key usage metrics, exposed as plain REST endpoints."
+    />
+    <meta
+      name="keywords"
+      content="API keys, authentication, authorization, role based access control, developer platform"
+    />
+    <meta property="og:title" content="Authrix — API-first authentication and authorization" />
+    <meta
+      property="og:description"
+      content="Account authentication, scoped API keys and per-key usage metrics behind a documented REST API."
+    />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#09090B" />
+    <!-- Runs before first paint so a stored light preference never flashes dark. -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('authrix-theme');
+          document.documentElement.dataset.theme = stored === 'light' ? 'light' : 'dark';
+        } catch {
+          document.documentElement.dataset.theme = 'dark';
+        }
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>

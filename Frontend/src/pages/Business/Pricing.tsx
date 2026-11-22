@@ -1,110 +1,127 @@
-import { useNavigate } from 'react-router-dom';
-import { Check, Key, RefreshCw, Zap } from 'lucide-react';
-import React from 'react';
-import { usePlanStore } from '@/lib/zustandStore';
-import { PRICING_PLANS, type PlanName } from '@/constants';
+import { Link } from 'react-router-dom';
+import { Check, Key, RefreshCw, Zap, type LucideIcon } from 'lucide-react';
+import { motion } from 'motion/react';
+import { PRICING_PLANS } from '@/constants';
+import { FadeIn } from '@/components/motion/FadeIn';
+import { Aurora } from '@/components/marketing/Aurora';
+import { SectionHeading } from '@/components/marketing/SectionHeading';
+import { MarketingCTA } from '@/components/marketing/MarketingCTA';
 
-
-type PricingCardType = {
-  title: PlanName,
-  price: number,
-  features: string[],
-  icon: React.ElementType,
-  isFeatured?: boolean,
-  buttonText?: string
-}
-
-const iconMap = {
+const iconMap: Record<string, LucideIcon> = {
   Key,
   RefreshCw,
-  Zap
+  Zap,
 };
 
-
-const PricingCard = ({ 
-  title, 
-  price, 
-  features, 
-  icon: Icon, 
-  isFeatured = false,
-  buttonText = 'Get Started'
-}:PricingCardType) => {
-  const navigate = useNavigate();
-  const setSelectedPlan = usePlanStore((state) => state.setSelectedPlan);
-
-  const handleSelectPlan = () => {
-    setSelectedPlan({ name: title, price, features });
-    navigate('/checkout');
-  };
-
+export default function Pricing() {
   return (
-  <div className={`bg-surface shadow-lg rounded-md p-8 flex flex-col items-start transition-transform hover:-translate-y-1 duration-300 relative overflow-hidden`}>
-    <div className="absolute top-0 left-0 w-full h-1 bg-primary"></div>
-    {isFeatured && (
-      <div className="absolute top-4 -right-12 bg-primary text-on-primary text-xs font-bold px-9 py-2 rotate-45 shadow-md">
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;MOST POPULAR
-      </div>
-    )}
-    <div className="flex items-center justify-between w-full mb-8">
-      <div className="flex items-center gap-4">
-        <div className="text-primary">
-          <Icon className="w-8 h-8" />
+    <div className="relative min-h-screen overflow-hidden px-6 pb-24 pt-8 md:pt-10">
+      <Aurora />
+
+      <div className="relative mx-auto max-w-7xl">
+        <SectionHeading
+          as="h1"
+          eyebrow="Pricing"
+          title="Simple plans for product growth"
+          description="Use the existing Authrix plan structure without unnecessary complexity. Start free, then move to paid plans when your usage needs more."
+        />
+
+        <div className="mx-auto mt-16 grid max-w-6xl gap-6 lg:grid-cols-3">
+          {PRICING_PLANS.map((plan, index) => {
+            const Icon = iconMap[plan.icon] ?? Key;
+            const isFeatured = Boolean(plan.isFeatured);
+
+            return (
+              <FadeIn key={plan.title} delay={index * 0.07} className="h-full">
+                <motion.div
+                  whileHover={{ y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  className={`card-lift relative flex h-full flex-col rounded-3xl border p-8 ${isFeatured
+                      ? 'gradient-ring border-primary/40 bg-gradient-to-br from-primary/15 via-surface-elevated/90 to-tertiary/15 shadow-[0_0_45px_var(--color-halo-primary)]'
+                      : 'glass-panel border-border shadow-ambient hover:border-border-hover hover:shadow-ambient-hover'
+                    }`}
+                  data-ring={isFeatured ? 'strong' : undefined}
+                >
+                  {isFeatured ? (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 -top-16 mx-auto h-40 w-2/3 animate-aurora rounded-full blur-[70px]"
+                        style={{ background: 'var(--color-halo-primary)' }}
+                      />
+                      <div className="absolute -top-4 left-1/2 -translate-x-1/2 rounded-full bg-gradient-to-r from-primary via-info to-tertiary px-4 py-1 text-xs font-bold uppercase tracking-[0.14em] text-on-primary shadow-[0_6px_18px_var(--color-halo-primary)]">
+                        Featured
+                      </div>
+                    </>
+                  ) : null}
+
+                  <div className="relative mb-6">
+                    <div
+                      className={`mb-5 inline-flex h-11 w-11 items-center justify-center rounded-xl ring-1 ring-inset ${isFeatured
+                          ? 'bg-gradient-to-br from-primary/30 to-tertiary/25 text-primary ring-primary/25'
+                          : 'bg-surface-elevated/80 text-muted-foreground ring-border'
+                        }`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </div>
+
+                    <h3 className="text-2xl font-display font-bold text-foreground">
+                      {plan.title}
+                    </h3>
+
+                    <div className="mt-4 flex items-end gap-2">
+                      <span className="font-display text-5xl font-bold text-foreground">
+                        ${plan.price}
+                      </span>
+                      <span className="pb-1.5 text-sm text-muted-foreground">
+                        / month
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {plan.price === 0
+                        ? 'Free plan for getting started.'
+                        : 'Annual billing structure based on current plan configuration.'}
+                    </p>
+                  </div>
+
+                  <div className="relative mb-8 grid flex-grow gap-3">
+                    {plan.features.map((feature) => (
+                      <div
+                        key={feature}
+                        className="flex items-start gap-3 rounded-xl border border-border bg-background/50 p-3"
+                      >
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                        <span className="text-sm leading-relaxed text-muted-foreground">
+                          {feature}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <Link
+                    to={
+                      plan.price === 0
+                        ? '/register'
+                        : `/checkout?plan=${encodeURIComponent(plan.title)}`
+                    }
+                    className={`relative block rounded-xl px-6 py-3.5 text-center font-semibold transition-all ${isFeatured
+                        ? 'btn-primary shine hover:-translate-y-0.5'
+                        : 'border border-border bg-surface-elevated/70 text-foreground hover:-translate-y-0.5 hover:border-border-hover hover:shadow-ambient'
+                      }`}
+                  >
+                    <span className="relative z-10">{plan.buttonText}</span>
+                  </Link>
+                </motion.div>
+              </FadeIn>
+            );
+          })}
         </div>
-        <h3 className="text-2xl font-bold">{title}</h3>
       </div>
-      <div className={`text-[32px] font-mono text-on-surface leading-none ${isFeatured ? 'mr-8' : ''}`}>
-        ₹{price}<span className="text-base font-normal text-on-surface-variant">/mo</span>
+
+      <div className="relative mt-24">
+        <MarketingCTA />
       </div>
     </div>
-    
-    <ul className="space-y-4 mb-10 w-full">
-      {features.map((feature, i) => (
-        <li key={i} className="flex items-center gap-3 text-sm text-on-surface-variant">
-          <Check className="w-5 h-5 text-primary shrink-0" />
-          {feature}
-        </li>
-      ))}
-    </ul>
-    
-    <button onClick={handleSelectPlan} className="mt-auto w-full bg-primary text-on-primary px-6 py-3 rounded-md text-sm font-bold hover:opacity-90 active:scale-95 transition-all">
-      {buttonText}
-    </button>
-  </div>
   );
-};
-
-const Pricing: React.FC = () => {
-  return (
-    <div>
-      <section className="py-12 px-6 max-w-7xl mx-auto text-center space-y-6">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container text-primary text-xs font-bold tracking-widest uppercase">
-          Subscription Clusters
-        </div>
-        <h1 className="text-5xl md:text-7xl font-extrabold text-on-surface -tracking-[0.03em]">
-          Scalable Infrastructure. <br/> Transparent Pricing.
-        </h1>
-        <p className="text-xl text-secondary max-w-2xl mx-auto leading-relaxed">
-          From solo founders to global enterprises, TaskAPI scales with your user base. No hidden tokens, just pure performance.
-        </p>
-      </section>
-
-      <section className="pb-16 px-6 max-w-7xl mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {PRICING_PLANS.map((plan) => (
-            <PricingCard
-              key={plan.title}
-              title={plan.title}
-              price={plan.price}
-              icon={iconMap[plan.icon as keyof typeof iconMap]}
-              buttonText={plan.buttonText}
-              isFeatured={plan.isFeatured}
-              features={plan.features}
-            />
-          ))}
-        </div>
-      </section>
-    </div>
-  );
-};
-
-export default Pricing;
+}

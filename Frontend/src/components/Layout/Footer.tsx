@@ -1,76 +1,108 @@
-import { Link } from "react-router-dom";
+import { Link } from 'react-router-dom';
 import { APP_NAME } from '@/constants';
-import { Globe, Share2, Terminal } from 'lucide-react';
 
-const Footer = () => {
+const productLinks = [
+  { label: 'Features', href: '/features' },
+  { label: 'Pricing', href: '/pricing' },
+  { label: 'Documentation', href: '/docs' },
+];
+
+const companyLinks = [
+  { label: 'About', href: '/about' },
+  { label: 'Blog', href: '/blog' },
+  { label: 'Contact', href: '/contact' },
+];
+
+const legalLinks = [
+  { label: 'Privacy', href: '/privacy' },
+  { label: 'Terms', href: '/terms' },
+  { label: 'Cookies', href: '/cookies' },
+];
+
+export default function Footer() {
   return (
-    <footer className="w-full bg-surface-container-low pt-16 pb-12 border-t border-outline-variant">
-      <div className="max-w-7xl mx-auto px-6">
-        <div className="grid grid-cols-1 md:grid-cols-6 gap-12 mb-16">
-          <div className="md:col-span-2">
-            <span className="font-extrabold text-xl text-primary mb-4 block">{APP_NAME}</span>
-            <p className="text-on-surface-variant mb-6 max-w-xs">
-              The infrastructure for developers to build and scale production-ready APIs with ease.
-            </p>
-            <div className="space-y-4">
-              <h5 className="font-bold text-sm uppercase tracking-wider text-on-surface">Subscribe to our newsletter</h5>
-              <div className="flex gap-2">
-                <input 
-                  className="bg-surface border border-outline-variant rounded-md px-4 py-2 w-full focus:ring-2 focus:ring-primary focus:border-transparent outline-none" 
-                  placeholder="Enter your email" 
-                  type="email"
-                />
-                <button className="bg-primary text-on-primary px-4 py-2 rounded-md text-sm whitespace-nowrap hover:opacity-90 transition-all">
-                  Sign Up
-                </button>
-              </div>
-            </div>
+    <footer className="relative mt-auto overflow-hidden border-t border-border bg-background/60 px-6 pb-16 pt-16">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/40 to-transparent" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-40 left-1/2 h-64 w-[720px] -translate-x-1/2 rounded-full blur-[110px]"
+        style={{ background: 'var(--color-halo-primary)', opacity: 0.5 }}
+      />
+
+      <div className="relative mx-auto grid max-w-7xl gap-10 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-primary via-info to-tertiary shadow-[0_6px_18px_var(--color-halo-primary)]">
+              <span className="h-2 w-2 rounded-full bg-on-primary/90" aria-hidden="true" />
+            </span>
+            <span className="font-display text-lg font-bold tracking-tight text-foreground">
+              {APP_NAME}
+            </span>
           </div>
-          <div>
-            <h5 className="font-bold text-on-surface mb-6">Products</h5>
-            <ul className="space-y-4 text-on-surface-variant">
-              <li><Link to="/pricing" className="hover:text-primary transition-colors">Pricing</Link></li>
-              <li><Link to="/features" className="hover:text-primary transition-colors">Features</Link></li>
-            </ul>
-          </div>
-          <div>
-            <h5 className="font-bold text-on-surface mb-6">Company</h5>
-            <ul className="space-y-4 text-on-surface-variant">
-              <li><Link to="/about" className="hover:text-primary transition-colors">About Us</Link></li>
-              <li><Link to="/contact" className="hover:text-primary transition-colors">Contact</Link></li>
-            </ul>
-          </div>
-          <div>
-            <h5 className="font-bold text-on-surface mb-6">Resources</h5>
-            <ul className="space-y-4 text-on-surface-variant">
-              <li><Link to="/docs" className="hover:text-primary transition-colors">Documentation</Link></li>
-            </ul>
-          </div>
-          <div>
-            <h5 className="font-bold text-on-surface mb-6">Legal</h5>
-            <ul className="space-y-4 text-on-surface-variant">
-              <li><Link to="/privacy" className="hover:text-primary transition-colors">Privacy Policy</Link></li>
-              <li><Link to="/terms" className="hover:text-primary transition-colors">Terms of Service</Link></li>
-            </ul>
+
+          <p className="mt-4 max-w-sm text-sm leading-relaxed text-muted-foreground">
+            Authentication infrastructure without the friction. Built for developers
+            who want control, clarity, and a professional API access layer.
+          </p>
+        </div>
+
+        <div>
+          <h3 className="mb-4 text-sm font-semibold text-foreground">Product</h3>
+          <div className="grid gap-3">
+            {productLinks.map((link) => (
+              <Link
+                key={link.href}
+                to={link.href}
+                className="group inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span className="h-px w-0 bg-primary transition-all duration-300 group-hover:w-3" aria-hidden="true" />
+                {link.label}
+              </Link>
+            ))}
           </div>
         </div>
-        <div className="border-t border-outline-variant pt-8 flex flex-col md:flex-row justify-between items-center gap-4">
-          <p className="text-on-surface-variant text-sm">© 2024 {APP_NAME} Inc. All rights reserved.</p>
-          <div className="flex gap-6">
-            <Link to="#" className="text-on-surface-variant hover:text-primary transition-colors">
-              <Globe className="w-5 h-5" />
-            </Link>
-            <Link to="#" className="text-on-surface-variant hover:text-primary transition-colors">
-              <Share2 className="w-5 h-5" />
-            </Link>
-            <Link to="#" className="text-on-surface-variant hover:text-primary transition-colors">
-              <Terminal className="w-5 h-5" />
-            </Link>
+
+        <div>
+          <h3 className="mb-4 text-sm font-semibold text-foreground">Company</h3>
+          <div className="grid gap-3">
+            {companyLinks.map((link) => (
+              <Link
+                key={link.href}
+                to={link.href}
+                className="group inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span className="h-px w-0 bg-primary transition-all duration-300 group-hover:w-3" aria-hidden="true" />
+                {link.label}
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <h3 className="mb-4 text-sm font-semibold text-foreground">Legal</h3>
+          <div className="grid gap-3">
+            {legalLinks.map((link) => (
+              <Link
+                key={link.href}
+                to={link.href}
+                className="group inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span className="h-px w-0 bg-primary transition-all duration-300 group-hover:w-3" aria-hidden="true" />
+                {link.label}
+              </Link>
+            ))}
           </div>
         </div>
       </div>
+
+      <div className="relative mx-auto mt-12 flex max-w-7xl flex-wrap items-center justify-between gap-3 border-t border-border pt-6 text-sm text-muted-foreground">
+        <p>
+          © {new Date().getFullYear()} {APP_NAME}. All rights reserved.
+        </p>
+        <p className="font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
+          API-first authentication
+        </p>
+      </div>
     </footer>
   );
-};
-
-export default Footer;
+}

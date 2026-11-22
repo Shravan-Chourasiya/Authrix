@@ -1,29 +1,34 @@
-import * as React from "react"
-import { useMemo, useState } from "react"
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Link } from "react-router-dom"
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts"
 import { Select } from "@/components/ui/Select"
 import { StatCard } from "@/components/ui/StatCard"
 import { Skeleton } from "@/components/ui/Skeleton"
-import { Activity } from "lucide-react"
-import type { UsagePoint } from "@/types"
-
-// Static mock dataset spanning 90 days
-const generateMockData = (): UsagePoint[] => {
-  const data: UsagePoint[] = []
-  const start = new Date("2024-06-01")
-  for (let i = 0; i < 90; i++) {
-    const date = new Date(start)
-    date.setDate(start.getDate() + i)
-    const base = 100 + Math.sin(i / 7) * 50 + i * 2
-    data.push({
-      date: date.toISOString().slice(0, 10),
-      requestCount: Math.max(0, Math.round(base + Math.random() * 40)),
-    })
-  }
-  return data
-}
-
-const ALL_DATA = generateMockData()
+import { Button } from "@/components/ui/button"
+import { EmptyState } from "@/components/ui/EmptyState"
+import { PageHeader } from "@/components/Layout/PageHeader"
+import { Activity, AlertTriangle, Clock, Key, RefreshCw } from "lucide-react"
+import type { ApiKey, MetricBucket } from "@/types"
+import { apiInstance } from "@/lib/axiosInstance"
+import { API_ENDPOINTS } from "@/constants"
+import {
+  averageLatencyMs,
+  errorRate as computeErrorRate,
+  toUsagePoints,
+  totalErrors,
+  totalRequests,
+  windowForDays,
+} from "@/lib/metrics"
 
 const RANGE_OPTIONS = [
   { value: "7", label: "Last 7 days" },
@@ -33,28 +38,67 @@ const RANGE_OPTIONS = [
 
 const Usage = () => {
   const [range, setRange] = useState("30")
-  const [loading, setLoading] = useState(true)
+  const [keys, setKeys] = useState<ApiKey[]>([])
+  const [buckets, setBuckets] = useState<MetricBucket[]>([])
+  const [error, setError] = useState<string | null>(null)
+  // Which range the data on screen actually belongs to. Deriving both loading
+  // and the "updating" hint from this keeps the mount effect free of any
+  // synchronous state update.
+  const [loadedRange, setLoadedRange] = useState<string | null>(null)
 
-  React.useEffect(() => {
-    setLoading(true)
-    const timer = setTimeout(() => setLoading(false), 600)
-    return () => clearTimeout(timer)
+  const loading = loadedRange === null
+  const updating = loadedRange !== null && loadedRange !== range
+
+  // State is applied inside the promise callback rather than in the effect body,
+  // so changing the range does not produce a cascading synchronous render.
+  const load = useCallback((): Promise<void> => {
+    const { from, to } = windowForDays(Number(range))
+    return Promise.allSettled([
+      apiInstance.get(API_ENDPOINTS.APIKEY.LIST),
+      apiInstance.get(API_ENDPOINTS.STATS.ALL_KEYS, { params: { from, to } }),
+    ]).then(([keysResult, metricsResult]) => {
+    setError(null)
+
+    if (keysResult.status === "fulfilled") {
+      const data = keysResult.value.data?.data
+      setKeys(Array.isArray(data) ? (data as ApiKey[]) : [])
+    }
+
+    if (metricsResult.status === "fulfilled") {
+      const data = metricsResult.value.data?.data?.buckets
+      setBuckets(Array.isArray(data) ? (data as MetricBucket[]) : [])
+    } else {
+      const status = (metricsResult.reason as { response?: { status?: number } })
+        ?.response?.status
+      // The metrics endpoint returns 404 when the account has no keys yet.
+      if (status && status !== 404) {
+        setError(
+          (metricsResult.reason as { response?: { data?: { message?: string } } })
+            ?.response?.data?.message ?? "Could not load usage metrics."
+        )
+      }
+      setBuckets([])
+    }
+
+    setLoadedRange(range)
+    })
   }, [range])
 
-  const filtered = useMemo(() => {
-    const days = Number(range)
-    return ALL_DATA.slice(-days)
-  }, [range])
+  useEffect(() => {
+    void load()
+  }, [load])
 
-  const totalRequests = useMemo(
-    () => filtered.reduce((sum, p) => sum + p.requestCount, 0),
-    [filtered]
-  )
+  const points = useMemo(() => toUsagePoints(buckets), [buckets])
+  const total = useMemo(() => totalRequests(buckets), [buckets])
+  const failures = useMemo(() => totalErrors(buckets), [buckets])
+  const failureRate = useMemo(() => computeErrorRate(buckets), [buckets])
+  const latency = useMemo(() => averageLatencyMs(buckets), [buckets])
 
   if (loading) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-28 w-full" />
         <Skeleton className="h-72 w-full" />
       </div>
     )
@@ -62,56 +106,128 @@ const Usage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-h3 font-semibold text-on-surface">Usage</h1>
-          <p className="text-sm text-secondary">Aggregate request volume across all your keys</p>
+      <PageHeader
+        title="Usage"
+        description="Request volume and reliability across all of your API keys."
+        actions={
+          <Select
+            value={range}
+            onValueChange={setRange}
+            options={RANGE_OPTIONS}
+            aria-label="Date range"
+            className="sm:w-48"
+          />
+        }
+      />
+
+      {updating && (
+        <p role="status" className="text-sm text-secondary">
+          Updating metrics for the last {range} days…
+        </p>
+      )}
+
+      {error && (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive-container p-4">
+          <p className="text-sm text-on-surface">{error}</p>
+          <Button variant="outline" className="mt-4" onClick={() => void load()}>
+            <RefreshCw className="h-4 w-4" /> Try again
+          </Button>
         </div>
-        <Select
-          value={range}
-          onValueChange={setRange}
-          options={RANGE_OPTIONS}
-          aria-label="Date range"
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          icon={<Activity className="h-5 w-5" />}
+          value={total.toLocaleString()}
+          label={`Requests (last ${range} days)`}
+        />
+        <StatCard
+          icon={<AlertTriangle className="h-5 w-5" />}
+          value={failures.toLocaleString()}
+          label="Failed requests"
+        />
+        <StatCard
+          icon={<AlertTriangle className="h-5 w-5" />}
+          value={`${(failureRate * 100).toFixed(1)}%`}
+          label="Error rate"
+        />
+        <StatCard
+          icon={<Clock className="h-5 w-5" />}
+          value={latency === null ? "—" : `${Math.round(latency)} ms`}
+          label="Mean latency"
         />
       </div>
 
-      <StatCard
-        icon={<Activity className="h-5 w-5" />}
-        value={totalRequests.toLocaleString()}
-        label={`Requests (last ${range} days)`}
-      />
-
-      <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
-        <h2 className="text-h4 font-semibold text-on-surface">Requests over time</h2>
-        <div className="mt-4 h-72">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={filtered}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis />
-              <Tooltip />
-              <Line type="monotone" dataKey="requestCount" stroke="var(--color-primary)" strokeWidth={2} />
-            </LineChart>
-          </ResponsiveContainer>
+      {keys.length === 0 ? (
+        <EmptyState
+          icon={<Key className="h-10 w-10" />}
+          title="No API keys yet"
+          description="Usage appears once a key exists and has served requests."
+          action={
+            <Button asChild>
+              <Link to="/keys">Create key</Link>
+            </Button>
+          }
+        />
+      ) : points.length === 0 ? (
+        <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+          <p className="text-sm text-secondary">
+            No requests have been recorded in the last {range} days.
+          </p>
         </div>
-      </div>
+      ) : (
+        <>
+          <section className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+            <h2 className="text-h4 font-semibold text-on-surface">Requests over time</h2>
+            <div className="mt-4 h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={points}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-outline-variant)" />
+                  <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                  <YAxis tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--color-surface-container-high)",
+                      border: "1px solid var(--color-outline-variant)",
+                      borderRadius: 8,
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="requests"
+                    stroke="var(--color-primary)"
+                    strokeWidth={2}
+                    dot={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
 
-      <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
-        <h2 className="text-h4 font-semibold text-on-surface">Daily breakdown</h2>
-        <div className="mt-4 h-64">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={filtered}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis />
-              <Tooltip />
-              <Bar dataKey="requestCount" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+          <section className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+            <h2 className="text-h4 font-semibold text-on-surface">Daily breakdown</h2>
+            <div className="mt-4 h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={points}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-outline-variant)" />
+                  <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                  <YAxis tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--color-surface-container-high)",
+                      border: "1px solid var(--color-outline-variant)",
+                      borderRadius: 8,
+                    }}
+                  />
+                  <Bar dataKey="requests" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+        </>
+      )}
     </div>
   )
 }
 
-export { Usage }
+export default Usage

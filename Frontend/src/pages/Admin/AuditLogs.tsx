@@ -1,135 +1,168 @@
-import * as React from "react"
-import { useState, useMemo } from "react"
-import { toast } from "sonner"
+import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/Badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
-import { Pagination } from "@/components/ui/Pagination"
 import { Skeleton } from "@/components/ui/Skeleton"
 import { EmptyState } from "@/components/ui/EmptyState"
-import { FileText, Search } from "lucide-react"
-import type { AuditLogRow } from "@/types"
+import { PageHeader } from "@/components/Layout/PageHeader"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/Table"
+import { FileText, RefreshCw } from "lucide-react"
+import { type AdminAuditEventDoc, listAuditLogs, serverMessage } from "@/lib/adminApi"
+import { formatDateTime } from "@/lib/metrics"
 
-const generateAuditLogs = (): AuditLogRow[] => {
-  const actions = ["user_created", "user_updated", "user_deleted", "key_created", "key_revoked", "subscription_updated"]
-  const results: ("success" | "failure")[] = ["success", "failure"]
-  const logs: AuditLogRow[] = []
-  for (let i = 1; i <= 50; i++) {
-    logs.push({
-      id: `log-${i}`,
-      timestamp: `2024-08-${String((i % 30) + 1).padStart(2, "0")}T${String((i % 24)).padStart(2, "0")}:${String((i % 60)).padStart(2, "0")}:${String((i % 60)).padStart(2, "0")}Z`,
-      adminEmail: `admin${i % 5 + 1}@example.com`,
-      action: actions[i % 6],
-      targetId: `target-${i}`,
-      result: results[i % 2],
-    })
-  }
-  return logs
-}
+const PAGE_SIZE = 50
 
-const ALL_LOGS = generateAuditLogs()
-const PAGE_SIZE = 10
-
+/**
+ * The backend paginates audit records with a timestamp cursor: pass the last
+ * seen timestamp as `?cursor=` to get the next page, newest first.
+ */
 const AdminAuditLogs = () => {
+  const [logs, setLogs] = useState<AdminAuditEventDoc[]>([])
   const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState("")
-  const [page, setPage] = useState(1)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [exhausted, setExhausted] = useState(false)
 
-  React.useEffect(() => {
+  const loadFirstPage = useCallback(async () => {
     setLoading(true)
-    const t = setTimeout(() => setLoading(false), 500)
-    return () => clearTimeout(t)
+    setError(null)
+    try {
+      const page = await listAuditLogs({ limit: PAGE_SIZE })
+      setLogs(page)
+      setExhausted(page.length < PAGE_SIZE)
+    } catch (err) {
+      setError(serverMessage(err, "Could not load audit logs."))
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
-  const filtered = useMemo(() => {
-    return ALL_LOGS.filter((l) => {
-      const matchesSearch = l.adminEmail.toLowerCase().includes(search.toLowerCase()) ||
-        l.action.toLowerCase().includes(search.toLowerCase())
-      return matchesSearch
-    })
-  }, [search])
+  useEffect(() => {
+    void loadFirstPage()
+  }, [loadFirstPage])
 
-  const paginated = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE
-    return filtered.slice(start, start + PAGE_SIZE)
-  }, [filtered, page])
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        <Skeleton className="h-8 w-48" />
-        {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
-      </div>
-    )
+  const loadMore = async () => {
+    const last = logs[logs.length - 1]
+    if (!last?.timestamp) return
+    setLoadingMore(true)
+    try {
+      const page = await listAuditLogs({
+        limit: PAGE_SIZE,
+        cursor: new Date(last.timestamp).toISOString(),
+      })
+      setLogs((prev) => [...prev, ...page])
+      setExhausted(page.length < PAGE_SIZE)
+    } catch (err) {
+      setError(serverMessage(err, "Could not load more audit logs."))
+    } finally {
+      setLoadingMore(false)
+    }
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-h3 font-semibold text-on-surface">Audit logs</h1>
-        <p className="text-sm text-secondary">Track administrative actions</p>
-      </div>
+      <PageHeader
+        title="Audit logs"
+        description="Every administrative request made through the site-admin API, newest first."
+        actions={
+          <Button variant="outline" onClick={() => void loadFirstPage()}>
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </Button>
+        }
+      />
 
-      <div className="flex gap-4">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary" />
-          <input
-            type="text"
-            placeholder="Search by admin or action..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 rounded-md border border-outline bg-surface-container text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          />
+      {loading ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
         </div>
-      </div>
-
-      {!filtered.length ? (
+      ) : error && logs.length === 0 ? (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive-container p-6">
+          <p className="text-sm text-on-surface">{error}</p>
+          <Button variant="outline" className="mt-4" onClick={() => void loadFirstPage()}>
+            Try again
+          </Button>
+        </div>
+      ) : logs.length === 0 ? (
         <EmptyState
           icon={<FileText className="h-10 w-10" />}
-          title="No logs found"
-          description="Adjust your search terms to find matching audit logs."
+          title="No audit records yet"
+          description="Administrative actions will appear here as soon as any are taken."
         />
       ) : (
         <>
-          <div className="rounded-lg border border-outline-variant bg-surface-container-lowest overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Timestamp</TableHead>
-                  <TableHead>Admin</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead>Target</TableHead>
-                  <TableHead>Result</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paginated.map((l) => (
-                  <TableRow key={l.id}>
-                    <TableCell className="text-sm">{new Date(l.timestamp).toLocaleString()}</TableCell>
-                    <TableCell>{l.adminEmail}</TableCell>
-                    <TableCell><code className="text-sm">{l.action}</code></TableCell>
-                    <TableCell>{l.targetId}</TableCell>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Time</TableHead>
+                <TableHead>Request</TableHead>
+                <TableHead>Result</TableHead>
+                <TableHead className="hidden md:table-cell">Actor</TableHead>
+                <TableHead className="hidden lg:table-cell">IP</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {logs.map((log) => {
+                const failed =
+                  (log.httpStatusCode ?? 200) >= 400 || Boolean(log.error)
+                return (
+                  <TableRow key={log._id}>
+                    <TableCell className="whitespace-nowrap text-secondary">
+                      {formatDateTime(log.timestamp)}
+                    </TableCell>
                     <TableCell>
-                      <Badge variant={l.result === "success" ? "active" : "revoked"}>
-                        {l.result}
+                      <code className="text-code text-on-surface">
+                        {log.method ?? "?"} {log.route ?? "—"}
+                      </code>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={failed ? "revoked" : "active"}>
+                        {log.httpStatusCode ?? (failed ? "error" : "ok")}
                       </Badge>
+                      {log.error && (
+                        <span className="ml-2 text-xs text-secondary">{log.error}</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden text-secondary md:table-cell">
+                      {log.actorEmail ?? log.actorId ?? "—"}
+                    </TableCell>
+                    <TableCell className="hidden text-secondary lg:table-cell">
+                      {log.ip ?? "—"}
                     </TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+                )
+              })}
+            </TableBody>
+          </Table>
 
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-secondary">Showing {paginated.length} of {filtered.length}</span>
-            <Pagination currentPage={page} totalPages={totalPages} onPageChange={setPage} />
-          </div>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+
+          {!exhausted && (
+            <div className="flex justify-center">
+              <Button
+                variant="outline"
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+              >
+                {loadingMore ? "Loading…" : `Load ${PAGE_SIZE} more`}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </div>
   )
 }
 
-export { AdminAuditLogs }
+export default AdminAuditLogs

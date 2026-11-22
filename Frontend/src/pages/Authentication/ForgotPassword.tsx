@@ -1,42 +1,79 @@
-import * as React from "react"
 import { useState } from "react"
+import { Link, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/Input"
+import { AuthLayout } from "@/components/Layout/AuthLayout"
+import { apiInstance } from "@/lib/axiosInstance"
+import { API_ENDPOINTS } from "@/constants"
 
 const ForgotPassword = () => {
   const [email, setEmail] = useState("")
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const navigate = useNavigate()
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    toast.success("If that email exists, check your inbox for reset instructions.")
+    setError(null)
+    const address = email.trim()
+    if (!address) {
+      setError("Enter the email address for your account.")
+      return
+    }
+    try {
+      setLoading(true)
+      await apiInstance.post(API_ENDPOINTS.AUTH.FORGOT_PASSWORD, { email: address })
+      toast.success("We sent a verification code to that address.")
+      navigate("/reset-password", { state: { email: address } })
+    } catch (err) {
+      setError(
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Could not start the password reset."
+      )
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-6 py-8">
-      <div className="w-full max-w-md space-y-8">
-        <div className="text-center">
-          <h1 className="text-h2 font-semibold text-primary">Reset password</h1>
-          <p className="mt-2 text-secondary">Enter your email to receive reset instructions</p>
-        </div>
+    <AuthLayout
+      title="Reset your password"
+      description="We will email you a code to confirm it is really you."
+      footer={
+        <Link to="/login" className="font-medium text-primary hover:underline">
+          Back to sign in
+        </Link>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <Input
+          type="email"
+          label="Email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com"
+          autoComplete="email"
+          required
+        />
 
-        <div className="rounded-3xl bg-surface-container-low p-8 shadow-sm">
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <Input
-              type="email"
-              id="email"
-              label="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="your.email@example.com"
-              required
-            />
-            <Button type="submit" className="w-full">Send reset link</Button>
-          </form>
-        </div>
-      </div>
-    </div>
+        {error && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive-container p-3 text-sm text-on-surface"
+          >
+            {error}
+          </p>
+        )}
+
+        <Button type="submit" disabled={loading} className="w-full">
+          {loading ? "Sending…" : "Send verification code"}
+        </Button>
+      </form>
+    </AuthLayout>
   )
 }
+
+export default ForgotPassword
 
 export { ForgotPassword }

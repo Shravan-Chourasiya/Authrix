@@ -1,117 +1,268 @@
-import * as React from "react"
-import { useState, useMemo } from "react"
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts"
-import { Select } from "@/components/ui/Select"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/Skeleton"
-import { Users, Activity, Key, CreditCard } from "lucide-react"
-import type { AdminMetric } from "@/types"
+import { PageHeader } from "@/components/Layout/PageHeader"
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts"
+import { RefreshCw } from "lucide-react"
+import {
+  type SeriesPoint,
+  getEngagementMetrics,
+  getFeatureUsage,
+  getSubscriptionTrends,
+  getUserGrowth,
+  serverMessage,
+} from "@/lib/adminApi"
 
-const generateMetrics = (): AdminMetric[] => {
-  const metrics: AdminMetric[] = []
-  const start = new Date("2024-01-01")
-  const end = new Date("2024-08-16")
-  const days = Math.floor((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
-
-  // User growth
-  const userGrowth: { date: string; value: number }[] = []
-  for (let i = 0; i < days; i++) {
-    const date = new Date(start)
-    date.setDate(start.getDate() + i)
-    userGrowth.push({
-      date: date.toISOString().slice(0, 10),
-      value: Math.round(100 + i * 2 + Math.sin(i / 7) * 20),
-    })
-  }
-  metrics.push({ label: "User growth", points: userGrowth })
-
-  // Engagement
-  const engagement: { date: string; value: number }[] = []
-  for (let i = 0; i < days; i++) {
-    const date = new Date(start)
-    date.setDate(start.getDate() + i)
-    engagement.push({
-      date: date.toISOString().slice(0, 10),
-      value: Math.round(500 + i * 5 + Math.sin(i / 3) * 100),
-    })
-  }
-  metrics.push({ label: "Engagement", points: engagement })
-
-  // Feature usage
-  const featureUsage: { date: string; value: number }[] = []
-  for (let i = 0; i < days; i++) {
-    const date = new Date(start)
-    date.setDate(start.getDate() + i)
-    featureUsage.push({
-      date: date.toISOString().slice(0, 10),
-      value: Math.round(200 + i * 3 + Math.sin(i / 5) * 50),
-    })
-  }
-  metrics.push({ label: "Feature usage", points: featureUsage })
-
-  return metrics
+interface ChartSection {
+  key: string
+  title: string
+  description: string
+  points: { label: string; value: number }[]
+  chart: "line" | "bar"
 }
 
-const ALL_METRICS = generateMetrics()
+/**
+ * `/_id` (or `date`) carries the bucket key and `count` the value across these
+ * aggregation endpoints. Rows are normalised defensively because the four
+ * endpoints return different field names for the same idea.
+ */
+const toPoints = (rows: SeriesPoint[]): { label: string; value: number }[] =>
+  rows
+    .map((row) => {
+      const label = String(row._id ?? row.date ?? row.month ?? "")
+      const raw =
+        row.count ??
+        row.total ??
+        row.value ??
+        row.users ??
+        row.requests ??
+        (typeof row._id === "number" ? row._id : undefined)
+      return { label, value: Number(raw ?? 0) }
+    })
+    .filter((point) => point.label !== "" && Number.isFinite(point.value))
 
 const AdminMetrics = () => {
+  const [sections, setSections] = useState<ChartSection[]>([])
+  const [userGrowth, setUserGrowth] = useState<SeriesPoint[]>([])
   const [loading, setLoading] = useState(true)
-  const [metric, setMetric] = useState<string>(ALL_METRICS[0].label)
+  const [error, setError] = useState<string | null>(null)
 
-  React.useEffect(() => {
-    setLoading(true)
-    const t = setTimeout(() => setLoading(false), 500)
-    return () => clearTimeout(t)
-  }, [metric])
-
-  const selected = useMemo(() => ALL_METRICS.find((m) => m.label === metric) || ALL_METRICS[0], [metric])
-
-  const Icon = useMemo(() => {
-    switch (metric) {
-      case "User growth": return Users
-      case "Engagement": return Activity
-      case "Feature usage": return Key
-      default: return CreditCard
+  // State is applied inside the promise callback rather than in the effect body,
+  // so mounting this page does not produce a cascading synchronous render.
+  const load = useCallback((): Promise<void> => {
+    // Each endpoint is independent — one failing must not blank the rest.
+    return Promise.allSettled([
+      getUserGrowth(),
+      getEngagementMetrics(),
+      getFeatureUsage(),
+      getSubscriptionTrends(),
+    ]).then(([growth, engagement, features, trends]) => {
+    setError(null)
+    const failures = [growth, engagement, features, trends].filter(
+      (r) => r.status === "rejected"
+    )
+    if (failures.length > 0) {
+      setError(
+        serverMessage(
+          (failures[0] as PromiseRejectedResult).reason,
+          "Some metric series could not be loaded."
+        )
+      )
     }
-  }, [metric])
 
-  if (loading) {
-    return <Skeleton className="h-72 w-full" />
-  }
+    if (growth.status === "fulfilled") {
+      const payload = growth.value as { stats?: SeriesPoint[]; growth?: SeriesPoint[] }
+      setUserGrowth(Array.isArray(payload?.growth) ? payload.growth : [])
+    } else {
+      setUserGrowth([])
+    }
+
+    const built: ChartSection[] = []
+    if (engagement.status === "fulfilled") {
+      built.push({
+        key: "engagement",
+        title: "Engagement",
+        description: "Active usage over the reported window.",
+        points: toPoints(engagement.value),
+        chart: "line",
+      })
+    }
+    if (features.status === "fulfilled") {
+      built.push({
+        key: "features",
+        title: "Feature usage",
+        description: "Requests grouped by product surface.",
+        points: toPoints(features.value),
+        chart: "bar",
+      })
+    }
+    if (trends.status === "fulfilled") {
+      built.push({
+        key: "subscriptions",
+        title: "Subscription trends",
+        description: "Plan changes over time.",
+        points: toPoints(trends.value),
+        chart: "line",
+      })
+    }
+    setSections(built)
+    setLoading(false)
+    })
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const growthPoints = useMemo(() => toPoints(userGrowth), [userGrowth])
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-h3 font-semibold text-on-surface">Metrics</h1>
-        <p className="text-sm text-secondary">Platform-wide performance and usage</p>
-      </div>
+      <PageHeader
+        title="Metrics"
+        description="Platform-wide aggregates. Empty charts mean the aggregation returned no rows for the window."
+        actions={
+          <Button variant="outline" onClick={() => void load()}>
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </Button>
+        }
+      />
 
-      <div className="flex gap-4">
-        <Select
-          value={metric}
-          onValueChange={setMetric}
-          options={ALL_METRICS.map((m) => ({ value: m.label, label: m.label }))}
-        />
-      </div>
+      {error && (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive-container p-4">
+          <p className="text-sm text-on-surface">{error}</p>
+        </div>
+      )}
 
-      <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
-        <div className="flex items-center gap-2">
-          <Icon className="h-5 w-5" />
-          <h2 className="text-h4 font-semibold text-on-surface">{metric}</h2>
+      <section className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+        <h2 className="text-h4 font-semibold text-on-surface">User growth</h2>
+        {loading ? (
+          <Skeleton className="mt-4 h-64 w-full" />
+        ) : growthPoints.length === 0 ? (
+          <p className="mt-4 text-sm text-secondary">
+            No growth data was returned for the current window.
+          </p>
+        ) : (
+          <div className="mt-4 h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={growthPoints}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-outline-variant)" />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                <YAxis tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                <Tooltip
+                  contentStyle={{
+                    background: "var(--color-surface-container-high)",
+                    border: "1px solid var(--color-outline-variant)",
+                    borderRadius: 8,
+                  }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="value"
+                  stroke="var(--color-primary)"
+                  strokeWidth={2}
+                  dot={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {loading ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-72 w-full" />
+          ))}
         </div>
-        <div className="mt-4 h-72">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={selected.points}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis />
-              <Tooltip />
-              <Line type="monotone" dataKey="value" stroke="var(--color-primary)" strokeWidth={2} />
-            </LineChart>
-          </ResponsiveContainer>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {sections.map((section) => (
+            <section
+              key={section.key}
+              className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6"
+            >
+              <h2 className="text-h4 font-semibold text-on-surface">{section.title}</h2>
+              <p className="mt-1 text-sm text-secondary">{section.description}</p>
+              {section.points.length === 0 ? (
+                <p className="mt-4 text-sm text-secondary">
+                  No rows returned for this series.
+                </p>
+              ) : (
+                <div className="mt-4 h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    {section.chart === "bar" ? (
+                      <BarChart data={section.points}>
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="var(--color-outline-variant)"
+                        />
+                        <XAxis
+                          dataKey="label"
+                          tick={{ fontSize: 11 }}
+                          stroke="var(--color-text-muted)"
+                        />
+                        <YAxis tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                        <Tooltip
+                          contentStyle={{
+                            background: "var(--color-surface-container-high)",
+                            border: "1px solid var(--color-outline-variant)",
+                            borderRadius: 8,
+                          }}
+                        />
+                        <Bar
+                          dataKey="value"
+                          fill="var(--color-primary)"
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    ) : (
+                      <LineChart data={section.points}>
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="var(--color-outline-variant)"
+                        />
+                        <XAxis
+                          dataKey="label"
+                          tick={{ fontSize: 11 }}
+                          stroke="var(--color-text-muted)"
+                        />
+                        <YAxis tick={{ fontSize: 11 }} stroke="var(--color-text-muted)" />
+                        <Tooltip
+                          contentStyle={{
+                            background: "var(--color-surface-container-high)",
+                            border: "1px solid var(--color-outline-variant)",
+                            borderRadius: 8,
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="value"
+                          stroke="var(--color-primary)"
+                          strokeWidth={2}
+                          dot={false}
+                        />
+                      </LineChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </section>
+          ))}
         </div>
-      </div>
+      )}
     </div>
   )
 }
 
-export { AdminMetrics }
+export default AdminMetrics

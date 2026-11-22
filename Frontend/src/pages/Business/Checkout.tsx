@@ -4,7 +4,7 @@ import { CreditCard, Shield, Lock, ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import { apiInstance } from '@/lib/axiosInstance';
-import { usePlanStore } from '@/lib/zustandStore';
+import { planStore } from '@/lib/zustandStore';
 import { toast } from 'sonner';
 import { config } from '@/utils/config';
 import { RAZORPAY_SCRIPT_URL, APP_NAME, PRIMARY_COLOR, DEFAULT_PLAN, API_ENDPOINTS, SUBSCRIPTION_PLANS, type PlanName } from '@/constants';
@@ -49,7 +49,7 @@ interface PlanDetails {
 const Checkout = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
-  const selectedPlan = usePlanStore((state) => state.selectedPlan);
+  const selectedPlan = planStore((state) => state.selectedPlan);
   const { isAuthenticated, user } = useAuth();
   
   if (!user || !isAuthenticated) {
@@ -104,7 +104,7 @@ const Checkout = () => {
         });
         
         toast.success(response.data?.message || 'Successfully subscribed to Free plan!');
-        usePlanStore.getState().clearSelectedPlan();
+        planStore.getState().clearSelectedPlan();
         navigate('/payment-success', {
           state: {
             plan: planDetails.name,
@@ -156,7 +156,7 @@ const Checkout = () => {
             }
 
             toast.success(verifyResponse.data.message || 'Payment successful! Subscription activated.');
-            usePlanStore.getState().clearSelectedPlan();
+            planStore.getState().clearSelectedPlan();
 
             navigate('/payment-success', {
               state: {
@@ -209,7 +209,7 @@ const Checkout = () => {
       <div className="max-w-4xl mx-auto">
         <Button
           onClick={() => navigate('/pricing')}
-          className="flex items-center gap-2 text-shadow-primary hover:text-shadow-on-primary mb-8 transition-colors"
+          className="mb-8 flex items-center gap-2 text-primary transition-colors hover:text-secondary"
         >
           <ArrowLeft className="w-5 h-5" />
           Back to Pricing

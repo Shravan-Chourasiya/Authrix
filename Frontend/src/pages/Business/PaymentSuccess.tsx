@@ -8,11 +8,11 @@ const PaymentSuccess = () => {
   const { plan, amount } = location.state || {};
 
   useEffect(() => {
-    // Redirect if no payment data (allow amount === 0 for Free plan)
-    if (!plan) {
+    // Redirect if no payment data
+    if (!plan || !amount) {
       navigate('/pricing');
     }
-  }, [plan, navigate]);
+  }, [plan, amount, navigate]);
 
   const getBillingDate = () => {
     const nextBillingDate = new Date();
@@ -45,16 +45,16 @@ const PaymentSuccess = () => {
             </div>
             <div className="flex justify-between items-center">
               <span className="text-secondary">Amount Paid</span>
-              <span className="font-bold text-on-surface">{amount === 0 ? 'Free' : `₹${amount}`}</span>
+              <span className="font-bold text-on-surface">${amount}</span>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-secondary">Billing Cycle</span>
-              <span className="font-bold text-on-surface">12 Months</span>
+              <span className="font-bold text-on-surface">Monthly</span>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-secondary">Next Billing Date</span>
               <span className="font-bold text-on-surface">
-                {amount === 0 ? 'N/A' : getBillingDate()}
+                {getBillingDate()}
               </span>
             </div>
           </div>

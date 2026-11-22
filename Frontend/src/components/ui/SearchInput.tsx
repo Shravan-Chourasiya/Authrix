@@ -9,6 +9,8 @@ interface SearchInputProps {
   onChange: (value: string) => void
   debounceMs?: number
   className?: string
+  /** Accessible name. A placeholder is not a label, so this always applies. */
+  label: string
 }
 
 const SearchInput = ({
@@ -17,6 +19,7 @@ const SearchInput = ({
   onChange,
   debounceMs = 300,
   className,
+  label,
 }: SearchInputProps) => {
   const [localValue, setLocalValue] = React.useState(value)
   const debounced = useDebounce(localValue, debounceMs)
@@ -28,10 +31,14 @@ const SearchInput = ({
   }, [debounced, value, onChange])
 
   return (
-    <div className={cn("relative flex-1", className)}>
-      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary" />
+    <div className={cn("relative flex-1", className)} role="search">
+      <Search
+        className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary"
+        aria-hidden="true"
+      />
       <input
-        type="text"
+        type="search"
+        aria-label={label}
         placeholder={placeholder}
         value={localValue}
         onChange={(e) => setLocalValue(e.target.value)}

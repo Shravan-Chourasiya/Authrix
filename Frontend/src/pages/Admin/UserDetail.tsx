@@ -1,142 +1,296 @@
-import * as React from "react"
-import { useParams, useNavigate } from "react-router-dom"
+import { useCallback, useEffect, useState } from "react"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/Badge"
 import { StatCard } from "@/components/ui/StatCard"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
-import { Eye, ArrowLeft, Users, CreditCard, Ban, AlertTriangle } from "lucide-react"
-import type { AdminUserRow, ApiKey, SubscriptionRow } from "@/types"
+import { Skeleton } from "@/components/ui/Skeleton"
+import { PageHeader } from "@/components/Layout/PageHeader"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/Table"
+import { ArrowLeft, CreditCard, KeyRound, Mail, ShieldAlert } from "lucide-react"
+import {
+  type AdminApiKeyDoc,
+  type AdminSubscriptionDoc,
+  type AdminUserDoc,
+  forcePasswordReset,
+  getUserById,
+  getUserSubscription,
+  listUserApiKeys,
+  modifyUser,
+  restoreUser,
+  serverMessage,
+} from "@/lib/adminApi"
+import { formatDate, formatDateTime } from "@/lib/metrics"
 
-// Mock data for this user
-const mockUser: AdminUserRow = {
-  id: "user-1",
-  email: "dev@example.com",
-  role: "admin",
-  status: "active",
-  createdAt: "2024-01-15",
-  plan: "Pro",
+const statusVariant = (
+  doc: AdminApiKeyDoc
+): "active" | "revoked" | "pending" => {
+  if (doc.keyStatus === "active") return "active"
+  if (doc.keyStatus === "expired") return "pending"
+  return "revoked"
 }
 
-const mockKeys: ApiKey[] = [
-  { id: "key-1", name: "Production", maskedKey: "tk_live_492x82...a1b2c3", createdAt: "2024-02-01", lastUsedAt: "2024-08-16", scopes: ["keys.read", "keys.write"], status: "active", environment: "live" },
-  { id: "key-2", name: "Staging", maskedKey: "tk_test_9f2k11...d4e5f6", createdAt: "2024-03-10", lastUsedAt: "2024-08-14", scopes: ["keys.read"], status: "active", environment: "test" },
-]
-
-const mockSubscriptions: SubscriptionRow[] = [
-  { id: "sub-1", userEmail: "dev@example.com", plan: "Pro", status: "active", renewsAt: "2024-09-15", amount: 15 },
-]
-
-const UserDetail = () => {
+const AdminUserDetail = () => {
   const { userId } = useParams<{ userId: string }>()
   const navigate = useNavigate()
 
-  const toggleKeyStatus = (id: string) => {
-    toast.success(`Key ${id} status updated`)
+  const [user, setUser] = useState<AdminUserDoc | null>(null)
+  const [keys, setKeys] = useState<AdminApiKeyDoc[]>([])
+  const [subscription, setSubscription] = useState<AdminSubscriptionDoc | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    if (!userId) return
+    setError(null)
+    setLoading(true)
+    try {
+      const userResult = await getUserById(userId)
+      setUser(userResult)
+      if (!userResult) {
+        setError("That user does not exist.")
+        return
+      }
+      // Keys and subscription are separate resources; a missing subscription is
+      // a normal state for free accounts rather than an error.
+      const [keysResult, subscriptionResult] = await Promise.allSettled([
+        listUserApiKeys(userId),
+        getUserSubscription(userId),
+      ])
+      setKeys(keysResult.status === "fulfilled" ? keysResult.value : [])
+      setSubscription(
+        subscriptionResult.status === "fulfilled" ? subscriptionResult.value : null
+      )
+    } catch (err) {
+      setError(serverMessage(err, "Could not load this user."))
+    } finally {
+      setLoading(false)
+    }
+  }, [userId])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const runAction = async (label: string, action: () => Promise<unknown>) => {
+    if (!userId) return
+    setBusy(true)
+    try {
+      await action()
+      toast.success(label)
+      await load()
+    } catch (err) {
+      toast.error(serverMessage(err, `Could not complete: ${label}`))
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const handleSuspend = () => {
-    toast.success("User suspended")
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    )
   }
 
-  const handleRestore = () => {
-    toast.success("User restored")
-  }
-
-  const handleDelete = () => {
-    toast.success("User deleted")
-    navigate("/admin/users")
-  }
-
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+  if (error || !user) {
+    return (
+      <div className="space-y-6">
         <Button variant="ghost" size="sm" onClick={() => navigate("/admin/users")}>
           <ArrowLeft className="h-4 w-4" /> Back to users
         </Button>
-        <h1 className="text-h3 font-semibold text-on-surface">User details</h1>
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive-container p-6">
+          <p className="text-sm text-on-surface">{error ?? "User not found."}</p>
+        </div>
+      </div>
+    )
+  }
+
+  const suspended = user.status !== "active"
+
+  return (
+    <div className="space-y-6">
+      <Button variant="ghost" size="sm" onClick={() => navigate("/admin/users")}>
+        <ArrowLeft className="h-4 w-4" /> Back to users
+      </Button>
+
+      <PageHeader
+        title={user.username}
+        description={user.email}
+        meta={
+          <>
+            <Badge
+              variant={
+                user.isDeleted || user.isBlackListed
+                  ? "revoked"
+                  : suspended
+                    ? "suspended"
+                    : "active"
+              }
+            >
+              {user.isDeleted
+                ? "deleted"
+                : user.isBlackListed
+                  ? "blacklisted"
+                  : user.status}
+            </Badge>
+            <Badge variant="neutral">{(user.role ?? []).join(", ") || "no role"}</Badge>
+            {user.isVerified === false && <Badge variant="pending">unverified</Badge>}
+          </>
+        }
+        actions={
+          <>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void runAction(suspended ? "User activated" : "User suspended", () =>
+                  modifyUser(user._id, { status: suspended ? "active" : "suspended" })
+                )
+              }
+            >
+              {suspended ? "Activate user" : "Suspend user"}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void runAction("Password reset forced", () =>
+                  forcePasswordReset(user._id)
+                )
+              }
+            >
+              Force password reset
+            </Button>
+            {user.isDeleted && (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void runAction("User restored", () => restoreUser(user._id))
+                }
+              >
+                Restore account
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard icon={<Mail className="h-5 w-5" />} value={user.email} label="Email" />
+        <StatCard
+          icon={<KeyRound className="h-5 w-5" />}
+          value={user.apiKeyCount ?? keys.length}
+          label="API keys"
+        />
+        <StatCard
+          icon={<CreditCard className="h-5 w-5" />}
+          value={user.subscriptionType ?? "—"}
+          label="Plan"
+        />
+        <StatCard
+          icon={<ShieldAlert className="h-5 w-5" />}
+          value={formatDate(user.createdAt)}
+          label="Created"
+        />
       </div>
 
-      <div className="grid gap-6 md:grid-cols-4">
-        <StatCard icon={<Users className="h-5 w-5" />} value={mockUser.email} label="Email" />
-        <StatCard icon={<AlertTriangle className="h-5 w-5" />} value={mockUser.status} label="Status" />
-        <StatCard icon={<CreditCard className="h-5 w-5" />} value={mockUser.plan} label="Plan" />
-        <StatCard icon={<Eye className="h-5 w-5" />} value={mockUser.createdAt} label="Created" />
-      </div>
-
-      <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
-        <h2 className="text-h4 font-semibold text-on-surface">API Keys</h2>
-        {mockKeys.length === 0 ? (
-          <p className="text-sm text-secondary">No API keys</p>
+      <section className="space-y-4 rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+        <h2 className="text-h4 font-semibold text-on-surface">API keys</h2>
+        {keys.length === 0 ? (
+          <p className="text-sm text-secondary">This user has no API keys.</p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Key</TableHead>
-                <TableHead>Environment</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Actions</TableHead>
+                <TableHead className="hidden sm:table-cell">Environment</TableHead>
+                <TableHead className="hidden md:table-cell">Last used</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {mockKeys.map((k) => (
-                <TableRow key={k.id}>
-                  <TableCell>{k.name}</TableCell>
-                  <TableCell><code className="key-display text-code">{k.maskedKey}</code></TableCell>
-                  <TableCell>{k.environment}</TableCell>
-                  <TableCell><Badge variant={k.status === "active" ? "active" : k.status === "revoked" ? "revoked" : "suspended"}>{k.status}</Badge></TableCell>
+              {keys.map((k) => (
+                <TableRow key={k._id}>
+                  <TableCell className="font-medium text-on-surface">{k.name}</TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="sm" onClick={() => toggleKeyStatus(k.id)}>
-                      {k.status === "active" ? "Suspend" : "Activate"}
-                    </Button>
+                    <code className="text-code text-secondary">
+                      {k.keyPrefix}••••{k.keyHint}
+                    </code>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={statusVariant(k)}>{k.keyStatus}</Badge>
+                  </TableCell>
+                  <TableCell className="hidden text-secondary sm:table-cell">
+                    {k.environment}
+                  </TableCell>
+                  <TableCell className="hidden text-secondary md:table-cell">
+                    {formatDateTime(k.lastUsedAt)}
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         )}
-      </div>
+        <Button variant="outline" asChild>
+          <Link to="/admin/keys">Open the key console for actions</Link>
+        </Button>
+      </section>
 
-      <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
+      <section className="space-y-4 rounded-lg border border-outline-variant bg-surface-container-lowest p-6">
         <h2 className="text-h4 font-semibold text-on-surface">Subscription</h2>
-        {mockSubscriptions.length === 0 ? (
-          <p className="text-sm text-secondary">No active subscription</p>
+        {!subscription ? (
+          <p className="text-sm text-secondary">
+            No subscription record exists for this user.
+          </p>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Plan</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Renews at</TableHead>
-                <TableHead>Amount</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {mockSubscriptions.map((s) => (
-                <TableRow key={s.id}>
-                  <TableCell>{s.plan}</TableCell>
-                  <TableCell><Badge variant={s.status === "active" ? "active" : "suspended"}>{s.status}</Badge></TableCell>
-                  <TableCell>{s.renewsAt}</TableCell>
-                  <TableCell>${s.amount}/mo</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-secondary">Plan</dt>
+              <dd className="mt-1 text-sm text-on-surface">
+                {subscription.subscriptionType}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-secondary">Status</dt>
+              <dd className="mt-1 text-sm text-on-surface">
+                {subscription.subscriptionStatus}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-secondary">Renews</dt>
+              <dd className="mt-1 text-sm text-on-surface">
+                {formatDate(subscription.subscriptionEndDate)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-secondary">
+                Auto-renew
+              </dt>
+              <dd className="mt-1 text-sm text-on-surface">
+                {subscription.autoRenew ? "On" : "Off"}
+              </dd>
+            </div>
+          </dl>
         )}
-      </div>
-
-      <div className="flex justify-end gap-2">
-        {mockUser.status === "suspended" && (
-          <Button variant="outline" onClick={handleRestore}>Restore</Button>
-        )}
-        {!mockUser.status === "suspended" && (
-          <Button variant="outline" onClick={handleSuspend}>Suspend</Button>
-        )}
-        <Button variant="destructive" onClick={handleDelete}>Delete user</Button>
-      </div>
+        <Button variant="outline" asChild>
+          <Link to="/admin/subscriptions">Open the subscription console</Link>
+        </Button>
+      </section>
     </div>
   )
 }
 
-export { UserDetail }
+export default AdminUserDetail

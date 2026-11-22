@@ -1,31 +1,27 @@
-export type User = {
-	email: string;
-	username: string;
-	status: string;
-	role: string[];
-	subscriptionType?: string;
-	subscriptionExpiryDate?: string;
-	profile?: {
-		firstName?: string;
-		lastName?: string;
-		bio?: string;
-		avatarUrl?: string;
-		country?: string;
-		city?: string;
-	};
-	phone?: string;
+import type { AuthUser } from "@/types";
+
+export type { AuthUser };
+
+export type LoginResult = {
+	/** True when the account has 2FA enabled and an OTP step is required. */
+	twoFARequired: boolean;
 };
 
 export type AuthStore = {
 	isAuthenticated: boolean;
-	user: User | null;
+	user: AuthUser | null;
 	isLoading: boolean;
-	login: (email: string, password: string) => Promise<void>;
+	/**
+	 * Signs in with email + password. Resolves with { twoFARequired } — when true
+	 * the caller must complete the 2FA step before the session is usable.
+	 * Rejects with the server message on failure.
+	 */
+	login: (email: string, password: string) => Promise<LoginResult>;
 	logout: () => Promise<void>;
 	refreshUser: () => Promise<void>;
 	checkAuth: () => Promise<void>;
 	setLoading: (loading: boolean) => void;
-	setUser: (user: User | null) => void;
+	setUser: (user: AuthUser | null) => void;
 	setAuthenticated: (authenticated: boolean) => void;
 	getAvatarUrl: () => string;
 };

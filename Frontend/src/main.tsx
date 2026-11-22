@@ -2,27 +2,26 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
 import { Toaster } from 'sonner'
+import { ThemeProvider } from '@/contexts/ThemeContext.provider'
 
 createRoot(document.getElementById('root')!).render(
   // <StrictMode>
-    <>
+    <ThemeProvider>
       <App />
-      <Toaster 
-        position="top-right" 
-        closeButton 
+      <Toaster
+        position="top-right"
+        closeButton
         duration={4000}
         toastOptions={{
           style: {
-            background: 'white',
-          },
-          classNames: {
-            success: '!bg-[#00685f] !text-white !border-[#00685f]',
-            error: '!bg-[#D32F2F] !text-white !border-[#D32F2F]',
-            warning: '!bg-[#555f70] !text-white !border-[#555f70]',
-            info: '!bg-blue-600 !text-white !border-blue-600',
+            background: 'var(--color-surface-container-high)',
+            color: 'var(--color-on-surface)',
+            border: '1px solid var(--color-outline-variant)',
+            borderRadius: 'var(--radius-lg)',
+            fontSize: '0.875rem',
           },
         }}
       />
-    </>
+    </ThemeProvider>
   // </StrictMode>
 )

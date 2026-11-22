@@ -1,108 +1,203 @@
-import React from 'react';
-import { Zap, Shield, Globe, Cpu, Lock, Terminal, Layers } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Lock,
+  KeyRound,
+  Layers,
+  ShieldCheck,
+  Activity,
+  CreditCard,
+  Copy,
+  Check,
+} from 'lucide-react';
+import { API_ENDPOINTS } from '@/constants';
+import { FadeIn } from '@/components/motion/FadeIn';
+import { Aurora } from '@/components/marketing/Aurora';
+import { SectionHeading } from '@/components/marketing/SectionHeading';
+import { MarketingCTA } from '@/components/marketing/MarketingCTA';
 
-const FeatureCard = ({ icon: Icon, title, description }: { icon: React.ElementType, title: string, description: string }) => (
-  <div className="p-8 rounded-[2rem] bg-surface-container-low hover:bg-surface-container-lowest hover:shadow-ambient transition-[background-color,box-shadow] duration-300 group">
-    <div className="w-12 h-12 rounded-xl bg-white shadow-sm flex items-center justify-center text-primary mb-6 group-hover:scale-110 transition-transform">
-      <Icon className="w-6 h-6" />
-    </div>
-    <h3 className="text-xl font-bold text-on-surface mb-3">{title}</h3>
-    <p className="text-secondary leading-relaxed">{description}</p>
-  </div>
-);
+const { AUTH, APIKEY, STATS, SUBSCRIPTION } = API_ENDPOINTS;
 
-const Features: React.FC = () => {
+interface FeatureEndpoint {
+  /** Distinguishes endpoints that share a path with a different HTTP method. */
+  label: string;
+  path: string;
+}
+
+interface FeatureGroup {
+  id: string;
+  icon: typeof Lock;
+  title: string;
+  description: string;
+  endpoints: FeatureEndpoint[];
+}
+
+// NOTE: several constants in API_ENDPOINTS are intentionally identical strings
+// (APIKEY.CREATE === APIKEY.LIST, and APIKEY.update === APIKEY.remove, since
+// they differ only by HTTP method). Rendering them as bare path chips produced
+// duplicate React keys and indistinguishable labels, so each entry carries an
+// explicit label and the label is used as the list key.
+const featureGroups: FeatureGroup[] = [
+  {
+    id: 'authentication',
+    icon: Lock,
+    title: 'API-first authentication',
+    description:
+      'Authentication flows are exposed through structured API endpoints for login, registration, verification, logout, and token refresh.',
+    endpoints: [
+      { label: 'Login', path: AUTH.LOGIN },
+      { label: 'Register', path: AUTH.REGISTER },
+      { label: 'Verify OTP', path: AUTH.VERIFY_OTP },
+      { label: 'Logout', path: AUTH.LOGOUT },
+      { label: 'Refresh token', path: AUTH.TOKEN_REFRESH },
+    ],
+  },
+  {
+    id: 'api-keys',
+    icon: KeyRound,
+    title: 'API key management',
+    description:
+      'Manage API credentials with support for creating, listing, updating scopes and IP allow-lists, and deleting keys.',
+    endpoints: [
+      { label: 'Create key', path: APIKEY.CREATE },
+      { label: 'List keys', path: APIKEY.LIST },
+      { label: 'Update key', path: APIKEY.update(':keyId') },
+      { label: 'Delete key', path: APIKEY.remove(':keyId') },
+    ],
+  },
+  {
+    id: 'sessions',
+    icon: Layers,
+    title: 'Session lifecycle',
+    description:
+      'Session handling is built around verification and refresh flows, giving your application a clear path from login to authenticated access.',
+    endpoints: [
+      { label: 'Account', path: AUTH.ACCOUNT },
+      { label: 'Refresh token', path: AUTH.TOKEN_REFRESH },
+    ],
+  },
+  {
+    id: 'otp',
+    icon: ShieldCheck,
+    title: 'OTP verification',
+    description:
+      'OTP-based verification flows are supported through dedicated verification and resend endpoints.',
+    endpoints: [
+      { label: 'Verify OTP', path: AUTH.VERIFY_OTP },
+      { label: 'Resend OTP', path: AUTH.RESEND_OTP },
+    ],
+  },
+  {
+    id: 'metrics',
+    icon: Activity,
+    title: 'Dashboard metrics',
+    description:
+      'Dashboard surfaces are backed by API activity endpoints, helping users understand usage without leaving the product.',
+    endpoints: [
+      { label: 'All keys', path: STATS.ALL_KEYS },
+      { label: 'Single key', path: STATS.forKey(':keyId') },
+    ],
+  },
+  {
+    id: 'subscriptions',
+    icon: CreditCard,
+    title: 'Subscription flows',
+    description:
+      'Subscription and payment verification flows are connected to the existing billing-oriented backend endpoints.',
+    endpoints: [
+      { label: 'Create order', path: SUBSCRIPTION.BUY },
+      { label: 'Verify payment', path: SUBSCRIPTION.VERIFY_PAYMENT },
+    ],
+  },
+];
+
+function CopyChip({ label, path }: { label: string; path: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(true);
+
+      setTimeout(() => {
+        setCopied(false);
+      }, 1400);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
-    <div>
-      <section className="py-12 px-6 max-w-7xl mx-auto text-center space-y-6">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container text-primary text-xs font-bold tracking-widest uppercase">
-          Capabilities Matrix
-        </div>
-        <h1 className="text-5xl md:text-7xl font-extrabold text-on-surface -tracking-[0.03em]">
-          Engineered for <br/> Absolute Control.
-        </h1>
-        <p className="text-xl text-secondary max-w-2xl mx-auto leading-relaxed">
-          TaskAPI provides a headless authentication layer that fits into any architecture without forcing you into proprietary widgets.
-        </p>
-      </section>
+    <button
+      onClick={copy}
+      className="group inline-flex items-center gap-2 rounded-lg border border-border bg-background/60 px-3 py-2 font-mono text-xs text-muted-foreground transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:text-foreground hover:shadow-ambient"
+      type="button"
+      aria-label={`Copy ${label} endpoint path ${path}`}
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+      ) : (
+        <Copy
+          className="h-3.5 w-3.5 text-muted-foreground transition-colors group-hover:text-primary"
+          aria-hidden="true"
+        />
+      )}
+      <span className="text-foreground/70">{label}</span>
+      <span aria-hidden="true">·</span>
+      {path}
+    </button>
+  );
+}
 
-      <section className="pb-16 px-6 max-w-7xl mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          <FeatureCard 
-            icon={Zap}
-            title="Passkey Native"
-            description="Built-in support for biometric and hardware-based passkeys out of the box. No extra plugins needed."
-          />
-          <FeatureCard 
-            icon={Shield}
-            title="Zero-Knowledge"
-            description="We never store plain-text secrets. Your user data is protected by industry-leading salt/hash standards."
-          />
-          <FeatureCard 
-            icon={Layers}
-            title="Multi-Tenant"
-            description="Native support for complex organization structures, project isolation, and tenant-specific policies."
-          />
-          <FeatureCard 
-            icon={Terminal}
-            title="CLI-First"
-            description="Manage your entire environment, rotate keys, and debug sessions directly from your terminal."
-          />
-          <FeatureCard 
-            icon={Lock}
-            title="MFA Anywhere"
-            description="Implement TOTP, SMS, or Email OTP with single REST calls. We handle the session state for you."
-          />
-          <FeatureCard 
-            icon={Globe}
-            title="Global Edge"
-            description="Sub-50ms authentication response times with our globally distributed edge infrastructure."
-          />
-        </div>
-      </section>
+export default function Features() {
+  return (
+    <div className="relative min-h-screen overflow-hidden px-6 pb-24 pt-8 md:pt-10">
+      <Aurora />
 
-      {/* Interactive Detail Section */}
-      <section className="bg-surface-container-low py-16 px-6">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-16 items-center">
-          <div className="space-y-8">
-            <h2 className="text-4xl md:text-5xl font-black text-on-surface leading-tight tracking-tighter">
-              A Headless Core for <br/>Your Entire Stack.
-            </h2>
-            <div className="space-y-6">
-              {[
-                { title: 'Any Frontend', desc: 'React, Next.js, Vue, Svelte, or Vanilla JS. We don\'t care. We provide the data, you build the UI.' },
-                { title: 'Any Backend', desc: 'SDKs for Node, Go, Python, Rust, and Ruby. Or use the REST API directly.' },
-                { title: 'SOC2 Ready', desc: 'Audit logs, automated rotation, and granular permissions out of the box.' }
-              ].map((item, i) => (
-                <div key={i} className="flex gap-4">
-                  <div className="mt-1 w-5 h-5 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-                    <div className="w-2 h-2 rounded-full bg-primary"></div>
+      <div className="relative mx-auto max-w-7xl">
+        <SectionHeading
+          as="h1"
+          eyebrow="Features"
+          title="Infrastructure capabilities, clearly presented"
+          description="Authrix focuses on the core building blocks of authentication and API access: identity, sessions, API keys, verification, metrics, and subscription flows."
+        />
+
+        <div className="mt-16 grid gap-6 lg:grid-cols-2">
+          {featureGroups.map((feature, index) => (
+            <FadeIn key={feature.id} delay={index * 0.05} className="h-full">
+              <div className="card-lift gradient-ring spotlight-top relative h-full overflow-hidden rounded-2xl border border-border glass-panel p-6 shadow-ambient transition-colors hover:border-primary/30 md:p-8">
+                <div className="relative mb-6 flex items-start gap-4">
+                  <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary/25 via-primary/10 to-tertiary/25 text-primary ring-1 ring-inset ring-primary/20 shadow-[0_8px_20px_var(--color-halo-primary)]">
+                    <feature.icon className="h-5 w-5" />
                   </div>
+
                   <div>
-                    <h4 className="font-bold text-on-surface">{item.title}</h4>
-                    <p className="text-secondary">{item.desc}</p>
+                    <h3 className="text-xl font-semibold text-foreground">
+                      {feature.title}
+                    </h3>
+                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                      {feature.description}
+                    </p>
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-[2.5rem] shadow-ambient">
-            <div className="bg-[#293040] rounded-[2rem] p-8 aspect-square flex flex-col justify-center items-center text-center space-y-6 overflow-hidden relative">
-               <div className="absolute inset-0 opacity-10 bg-[radial-gradient(circle_at_center,_var(--color-primary)_0%,_transparent_70%)]"></div>
-               <Cpu className="w-20 h-20 text-primary-fixed mb-4 animate-pulse" />
-               <div className="font-mono text-primary-fixed text-lg">SYSTEMS_ACTIVE_100%</div>
-               <div className="space-y-2">
-                 <div className="h-2 w-48 bg-white/10 rounded-full overflow-hidden">
-                   <div className="h-full bg-primary w-3/4"></div>
-                 </div>
-                 <div className="h-2 w-32 bg-white/10 rounded-full mx-auto"></div>
-               </div>
-            </div>
-          </div>
+
+                <div className="relative flex flex-wrap gap-2">
+                  {feature.endpoints.map((endpoint) => (
+                    <CopyChip
+                      key={endpoint.label}
+                      label={endpoint.label}
+                      path={endpoint.path}
+                    />
+                  ))}
+                </div>
+              </div>
+            </FadeIn>
+          ))}
         </div>
-      </section>
+      </div>
+
+      <div className="relative mt-24">
+        <MarketingCTA />
+      </div>
     </div>
   );
-};
-
-export default Features;
+}

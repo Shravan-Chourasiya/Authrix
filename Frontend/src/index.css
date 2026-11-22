@@ -1,313 +1,527 @@
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Geist:wght@300;400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  /* ============================================================
-     COLOR — Precision Luminary Palette (unchanged)
-     ============================================================ */
-  --color-primary: #00685f;
-  --color-primary-container: #008378;
-  --color-on-primary: #ffffff;
+   /* Authrix Design System: Dark Technical Luxury */
 
-  --color-surface: #f9f9ff;
-  --color-surface-container: #e9edff;
-  --color-surface-container-low: #f1f3ff;
-  --color-surface-container-high: #e1e8fd;
-  --color-surface-container-lowest: #ffffff;
+   /* Typography */
+   --font-sans: "Inter", system-ui, sans-serif;
+   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+   --font-display: "Geist", "Inter", system-ui, sans-serif;
 
-  --color-on-surface: #141b2b;
-  --color-secondary: #555f70;
-  --color-outline: #6d7a77;
-  --color-outline-variant: #bcc9c6;
+   /* Core Colors (Mapped for shadcn/ui & Tailwind v4) */
+   --color-background: #09090B;
+   /* Zinc 950 */
+   --color-foreground: #FAFAFA;
+   --color-card: #09090B;
+   --color-card-foreground: #FAFAFA;
+   --color-popover: #09090B;
+   --color-popover-foreground: #FAFAFA;
+   --color-primary: #0EA5E9;
+   /* Infrastructure Sky Blue */
+   /* Dark ink on the sky-blue fill: 6.8:1 contrast (WCAG AA). Kept as the
+      legacy alias of --color-on-primary so older call sites stay accessible. */
+   --color-primary-foreground: #04121F;
+   --color-secondary: #A1A1AA;
+   /* Secondary/muted text on dark surfaces */
+   --color-secondary-foreground: #FAFAFA;
+   --color-muted: #18181B;
+   --color-muted-foreground: #A1A1AA;
+   --color-accent: #18181B;
+   --color-accent-foreground: #FAFAFA;
+   --color-destructive: #EF4444;
+   --color-destructive-foreground: #FAFAFA;
+   --color-border: #27272A;
+   --color-input: #27272A;
+   --color-ring: #0EA5E9;
 
-  /* ── Semantic status colors (new) ──────────────────────────
-     Chosen to sit next to the teal primary + indigo-tinted
-     surfaces without competing with either. */
-  --color-success: #1a8f5c;
-  --color-success-container: #d5f2e3;
-  --color-on-success: #ffffff;
+   /* Status colors */
+   --color-success: #34D399;
+   --color-warning: #FBBF24;
+   --color-error: #F87171;
+   --color-info: #38BDF8;
+   --color-tertiary: #A78BFA;
 
-  --color-warning: #b56a1c;
-  --color-warning-container: #fbe8cf;
-  --color-on-warning: #ffffff;
+   /* Muted status backgrounds, for badges on dark surfaces */
+   --color-success-container: rgba(52, 211, 153, 0.14);
+   --color-warning-container: rgba(251, 191, 36, 0.14);
+   --color-info-container: rgba(56, 189, 248, 0.14);
+   --color-destructive-container: rgba(248, 113, 113, 0.14);
 
-  --color-info: #3b5bdb;
-  --color-info-container: #dfe4fb;
-  --color-on-info: #ffffff;
+   /* Authrix Custom Tokens */
+   --color-surface: #111113;
+   --color-surface-elevated: #18181B;
+   --color-surface-glass: rgba(24, 24, 27, 0.7);
+   --color-text-secondary: #A1A1AA;
+   --color-text-muted: #71717A;
+   --color-accent-glow: rgba(14, 165, 233, 0.15);
+   --color-border-hover: rgba(255, 255, 255, 0.15);
 
-  --color-destructive: #ef4444;
-  --color-destructive-container: #fde2e2;
-  --color-on-destructive: #ffffff;
+   /* Gradient + halo palette. The alphas are mode-aware, so one set of markup
+      reads as a coloured bloom on dark and a soft wash on light. */
+   --color-halo-primary: rgba(14, 165, 233, 0.22);
+   --color-halo-secondary: rgba(167, 139, 250, 0.18);
+   --color-halo-warm: rgba(56, 189, 248, 0.14);
+   --color-gradient-a: #0EA5E9;
+   --color-gradient-b: #22D3EE;
+   --color-gradient-c: #A78BFA;
+   --color-shine: rgba(255, 255, 255, 0.3);
+   --shadow-glow-primary: 0 10px 32px rgba(14, 165, 233, 0.3);
 
-  /* Used for the "key copied" flash state and other momentary
-     confirmations — deliberately distinct from --color-success
-     so a copy-flash never gets confused with a saved/created state. */
-  --color-flash: #00685f;
+   /* Surface elevation ramp (dark). lowest = page chrome, highest = raised controls */
+   --color-surface-container-lowest: #09090B;
+   --color-surface-container-low: #111113;
+   --color-surface-container: #18181B;
+   --color-surface-container-high: #1F1F23;
+   --color-surface-container-highest: #27272A;
+   --color-surface-variant: #27272A;
+   --color-surface-tint: #0EA5E9;
 
-  /* ============================================================
-     TYPOGRAPHY
-     ============================================================ */
-  --font-headline: "Manrope", sans-serif;
-  --font-body: "Inter", sans-serif;
-  --font-mono: "JetBrains Mono", monospace;
+   /* Borders / dividers */
+   --color-outline: #3F3F46;
+   --color-outline-variant: #27272A;
 
-  /* Weights — only what's actually loaded above. Do not use a
-     weight not listed here; the browser will synthesize (fake)
-     bold/italic on font-mono and it looks wrong on API keys. */
-  --font-weight-headline-regular: 400;
-  --font-weight-headline-semibold: 600;
-  --font-weight-headline-bold: 700;
-  --font-weight-headline-extrabold: 800;
+   /* Content colours sitting on a filled surface */
+   --color-on-surface: #FAFAFA;
+   --color-on-primary: #04121F;
+   --color-on-destructive: #FAFAFA;
+   --color-on-error: #450A0A;
+   --color-inverse-surface: #FAFAFA;
+   --color-inverse-on-surface: #18181B;
+   --color-scrim: rgba(9, 9, 11, 0.72);
 
-  --font-weight-body-regular: 400;
-  --font-weight-body-medium: 500;
-  --font-weight-body-semibold: 600;
+   /* Mode-aware chrome: the technical grid overlay and the custom scrollbar */
+   --color-grid-line: rgba(255, 255, 255, 0.02);
+   --color-scrollbar-thumb: rgba(255, 255, 255, 0.1);
+   --color-scrollbar-thumb-hover: rgba(255, 255, 255, 0.2);
 
-  --font-weight-mono-regular: 400;
-  --font-weight-mono-bold: 700;
+   /* Typography scale */
+   --text-h1: 3rem;
+   --text-h1--line-height: 1.1;
+   --text-h1--letter-spacing: -0.02em;
+   --text-h1--font-weight: 700;
+   --text-h2: 2.25rem;
+   --text-h2--line-height: 1.2;
+   --text-h2--letter-spacing: -0.02em;
+   --text-h2--font-weight: 700;
+   --text-h3: 1.5rem;
+   --text-h3--line-height: 1.3;
+   --text-h3--letter-spacing: -0.01em;
+   --text-h3--font-weight: 600;
+   --text-h4: 1.25rem;
+   --text-h4--line-height: 1.4;
+   --text-h4--letter-spacing: -0.01em;
+   --text-h4--font-weight: 600;
+   --text-h5: 1.125rem;
+   --text-h5--line-height: 1.4;
+   --text-h5--font-weight: 600;
+   --text-code: 0.8125rem;
+   --text-code--line-height: 1.5;
 
-  /* Type scale — size + line-height pairs (Tailwind v4 syntax:
-     --text-{name} and --text-{name}--line-height). Tracking is
-     set per-size below via --tracking-*. Built for a technical
-     dashboard: tight, controlled headlines; a neutral, highly
-     readable body size; a dedicated code/key size distinct from
-     body text so keys never get mistaken for prose. */
-  --text-display: 3.5rem;
-  --text-display--line-height: 1.05;
+   /* Elevation */
+   --shadow-ambient: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+   --shadow-ambient-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 16px 40px rgba(0, 0, 0, 0.45);
 
-  --text-h1: 2.5rem;
-  --text-h1--line-height: 1.15;
+   /* Radius */
+   --radius-sm: calc(var(--radius) - 4px);
+   --radius-md: calc(var(--radius) - 2px);
+   --radius-lg: var(--radius);
+   --radius-xl: calc(var(--radius) + 4px);
+   --radius: 0.75rem;
 
-  --text-h2: 2rem;
-  --text-h2--line-height: 1.2;
+   /* Animations */
+   --animate-fade-in: fade-in 0.5s ease-out forwards;
+   --animate-slide-up: slide-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+   --animate-glow-pulse: glow-pulse 4s ease-in-out infinite;
+   --animate-aurora: aurora-drift 22s ease-in-out infinite;
+   --animate-float: float-y 7s ease-in-out infinite;
+   --animate-shimmer: shimmer 3.2s ease-in-out infinite;
+   --animate-gradient: gradient-pan 9s linear infinite;
+}
 
-  --text-h3: 1.5rem;
-  --text-h3--line-height: 1.25;
+/* Native controls (scrollbars, date pickers, autofill) follow the active scheme. */
+:root {
+   color-scheme: dark;
+}
 
-  --text-h4: 1.25rem;
-  --text-h4--line-height: 1.3;
+/* ---------------------------------------------------------------------------
+   Light theme — a deliberate second scheme, not an inversion of the dark one.
+   Surfaces get lighter as they rise (page chrome is the dimmest white), borders
+   stay hairline, and primary deepens to sky-700 so it clears WCAG AA both as a
+   fill with on-primary text and as body-size text on white.
+   Declared outside @layer on purpose: unlayered rules win over the @theme layer,
+   so these values replace the generated ones for every utility that uses them.
+   --------------------------------------------------------------------------- */
+:root[data-theme="light"] {
+   color-scheme: light;
 
-  --text-h5: 1.0625rem;
-  --text-h5--line-height: 1.35;
+   /* A cool, faintly tinted canvas rather than pure white: white cards then
+      read as raised surfaces instead of dissolving into the page. */
+   --color-background: #F5F7FB;
+   --color-foreground: #18181B;
+   --color-card: #FFFFFF;
+   --color-card-foreground: #18181B;
+   --color-popover: #FFFFFF;
+   --color-popover-foreground: #18181B;
+   /* sky-700: 4.9:1 on white, and on-primary on it clears AA for button text */
+   --color-primary: #0369A1;
+   --color-primary-foreground: #F8FAFC;
+   --color-secondary: #475569;
+   --color-secondary-foreground: #18181B;
+   --color-muted: #EEF2F8;
+   --color-muted-foreground: #52606F;
+   --color-accent: #EEF2F8;
+   --color-accent-foreground: #18181B;
+   --color-destructive: #B91C1C;
+   --color-destructive-foreground: #FAFAFA;
+   --color-border: #DFE6EF;
+   --color-input: #DCE4EF;
+   --color-ring: #0369A1;
 
-  --text-body-lg: 1.0625rem;
-  --text-body-lg--line-height: 1.6;
+   /* Status colours darkened to hold AA as text on white */
+   --color-success: #047857;
+   --color-warning: #B45309;
+   --color-error: #B91C1C;
+   --color-info: #0369A1;
+   --color-tertiary: #6D28D9;
 
-  --text-body: 0.9375rem;
-  --text-body--line-height: 1.55;
+   --color-success-container: rgba(4, 120, 87, 0.1);
+   --color-warning-container: rgba(180, 83, 9, 0.1);
+   --color-info-container: rgba(3, 105, 161, 0.1);
+   --color-destructive-container: rgba(185, 28, 28, 0.1);
 
-  --text-body-sm: 0.8125rem;
-  --text-body-sm--line-height: 1.5;
+   --color-surface: #FFFFFF;
+   --color-surface-elevated: #FFFFFF;
+   --color-surface-glass: rgba(255, 255, 255, 0.78);
+   --color-text-secondary: #52525B;
+   --color-text-muted: #71717A;
+   --color-accent-glow: rgba(3, 105, 161, 0.12);
+   --color-border-hover: rgba(24, 24, 27, 0.18);
 
-  --text-caption: 0.75rem;
-  --text-caption--line-height: 1.4;
+   --color-surface-container-lowest: #FFFFFF;
+   --color-surface-container-low: #FFFFFF;
+   --color-surface-container: #EEF2F8;
+   --color-surface-container-high: #E4EAF3;
+   --color-surface-container-highest: #D9E2EE;
+   --color-surface-variant: #EEF2F8;
+   --color-surface-tint: #0369A1;
 
-  /* Code / API key display. Sized slightly larger than body-sm
-     so a masked key (tk_live_••••••••1a2b) stays legible at a
-     glance in a table row. */
-  --text-code: 0.875rem;
-  --text-code--line-height: 1.6;
+   --color-outline: #94A3B8;
+   --color-outline-variant: #E6EBF3;
 
-  --text-code-sm: 0.75rem;
-  --text-code-sm--line-height: 1.5;
+   --color-on-surface: #18181B;
+   --color-on-primary: #F8FAFC;
+   --color-on-destructive: #FAFAFA;
+   --color-on-error: #FFFFFF;
+   --color-inverse-surface: #18181B;
+   --color-inverse-on-surface: #FAFAFA;
+   --color-scrim: rgba(24, 24, 27, 0.45);
 
-  /* Tracking — headlines pull tight per Manrope's wide default
-     metrics; body stays near-neutral for readability. */
-  --tracking-display: -0.02em;
-  --tracking-headline: -0.015em;
-  --tracking-body: -0.005em;
-  --tracking-caption: 0em;
-  --tracking-code: 0em;
+   --color-grid-line: rgba(15, 23, 42, 0.05);
+   --color-scrollbar-thumb: rgba(24, 24, 27, 0.18);
+   --color-scrollbar-thumb-hover: rgba(24, 24, 27, 0.3);
 
-  /* ============================================================
-     RADIUS
-     ============================================================ */
-  --radius-xs: 0.25rem;
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  /* matches legacy --radius below */
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
-  --radius-2xl: 1.5rem;
-  --radius-full: 9999px;
+   --color-halo-primary: rgba(3, 105, 161, 0.13);
+   --color-halo-secondary: rgba(109, 40, 217, 0.09);
+   --color-halo-warm: rgba(8, 145, 178, 0.1);
+   /* Kept deep enough that on-primary text clears AA across the whole fill. */
+   --color-gradient-a: #0369A1;
+   --color-gradient-b: #155E75;
+   --color-gradient-c: #6D28D9;
+   --color-shine: rgba(255, 255, 255, 0.5);
+   --shadow-glow-primary: 0 10px 30px rgba(3, 105, 161, 0.22);
 
-  /* ============================================================
-     SHADOWS / ELEVATION
-     ============================================================ */
-  --shadow-xs: 0px 1px 2px rgba(20, 27, 43, 0.04);
-  --shadow-sm: 0px 4px 8px rgba(20, 27, 43, 0.05);
-  --shadow-ambient: 0px 16px 32px rgba(20, 27, 43, 0.06);
-  --shadow-ambient-hover: 0px 24px 48px rgba(20, 27, 43, 0.1);
-  --shadow-lg: 0px 32px 64px rgba(20, 27, 43, 0.12);
+   --shadow-ambient: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px rgba(15, 23, 42, 0.07);
+   --shadow-ambient-hover: 0 2px 6px rgba(15, 23, 42, 0.06), 0 22px 50px rgba(15, 23, 42, 0.12);
+}
 
-  /* For primary CTAs / focused interactive surfaces — a soft
-     tinted glow rather than a generic dark drop shadow. */
-  --shadow-glow-primary: 0px 8px 24px rgba(0, 104, 95, 0.25);
+@keyframes fade-in {
+   from {
+      opacity: 0;
+   }
 
-  /* Inset shadow for pressed/active button states. */
-  --shadow-inset: inset 0px 1px 2px rgba(20, 27, 43, 0.08);
+   to {
+      opacity: 1;
+   }
+}
 
-  /* ============================================================
-     MOTION
-     ============================================================ */
-  --duration-instant: 100ms;
-  --duration-fast: 150ms;
-  --duration-base: 200ms;
-  --duration-slow: 300ms;
-  --duration-slower: 450ms;
+@keyframes slide-up {
+   from {
+      opacity: 0;
+      transform: translateY(10px);
+   }
 
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+   to {
+      opacity: 1;
+      transform: translateY(0);
+   }
+}
 
-  /* ============================================================
-     Z-INDEX — semantic stacking for a dashboard's overlay layers
-     ============================================================ */
-  --z-dropdown: 20;
-  --z-sticky: 30;
-  --z-overlay: 40;
-  --z-modal: 50;
-  --z-popover: 60;
-  --z-toast: 70;
-  --z-tooltip: 80;
+@keyframes glow-pulse {
 
-  /* ============================================================
-     CONTROL SIZING — consistent heights across buttons/inputs/
-     selects so mixed rows (e.g. a search bar next to a filter
-     dropdown) always align.
-     ============================================================ */
-  --size-control-sm: 2rem;
-  --size-control-md: 2.5rem;
-  --size-control-lg: 3rem;
+   0%,
+   100% {
+      opacity: 0.5;
+   }
 
-  /* ============================================================
-     FOCUS RING — explicit token, not just relying on browser
-     default outline. Pairs with the .focus-ring utility below.
-     ============================================================ */
-  --color-focus-ring: #00685f;
-  --focus-ring-width: 2px;
-  --focus-ring-offset: 2px;
+   50% {
+      opacity: 1;
+   }
+}
+
+/* Slow, non-repeating-feeling drift for the background blooms. */
+@keyframes aurora-drift {
+
+   0%,
+   100% {
+      transform: translate3d(-2%, 0, 0) scale(1);
+   }
+
+   33% {
+      transform: translate3d(3%, -4%, 0) scale(1.08);
+   }
+
+   66% {
+      transform: translate3d(-1%, 3%, 0) scale(0.96);
+   }
+}
+
+@keyframes float-y {
+
+   0%,
+   100% {
+      transform: translateY(0);
+   }
+
+   50% {
+      transform: translateY(-8px);
+   }
+}
+
+@keyframes shimmer {
+
+   0%,
+   100% {
+      opacity: 0.45;
+   }
+
+   50% {
+      opacity: 1;
+   }
+}
+
+@keyframes gradient-pan {
+   from {
+      background-position: 0% 50%;
+   }
+
+   to {
+      background-position: 200% 50%;
+   }
 }
 
 @layer base {
-  :root {
-    --background: 249 249 255;
-    --foreground: 20 27 43;
-    --card: 255 255 255;
-    --card-foreground: 20 27 43;
-    --popover: 255 255 255;
-    --popover-foreground: 20 27 43;
-    --primary: 0 104 95;
-    --primary-foreground: 255 255 255;
-    --secondary: 85 95 112;
-    --secondary-foreground: 255 255 255;
-    --muted: 233 237 255;
-    --muted-foreground: 109 122 119;
-    --accent: 225 232 253;
-    --accent-foreground: 20 27 43;
+   * {
+      @apply border-border;
+   }
 
-    /* New semantic status vars, RGB triplets to match the
-       shadcn-style pattern already used for the rest of this block. */
-    --success: 26 143 92;
-    --success-foreground: 255 255 255;
-    --warning: 181 106 28;
-    --warning-foreground: 255 255 255;
-    --info: 59 91 219;
-    --info-foreground: 255 255 255;
+   body {
+      @apply bg-background text-foreground font-sans antialiased;
+      /* Two tinted blooms over a technical grid. Both layers are token-driven,
+         so light mode gets the same depth without the darkness. */
+      background-image:
+         radial-gradient(58rem 34rem at 50% -12%, var(--color-halo-primary), transparent 70%),
+         radial-gradient(38rem 26rem at 92% -4%, var(--color-halo-secondary), transparent 72%),
+         radial-gradient(30rem 22rem at 4% 8%, var(--color-halo-warm), transparent 70%),
+         linear-gradient(to right, var(--color-grid-line) 1px, transparent 1px),
+         linear-gradient(to bottom, var(--color-grid-line) 1px, transparent 1px);
+      background-size: auto, auto, auto, 24px 24px, 24px 24px;
+      background-repeat: no-repeat, no-repeat, no-repeat, repeat, repeat;
+      background-attachment: scroll, scroll, scroll, fixed, fixed;
+   }
 
-    --destructive: 239 68 68;
-    --destructive-foreground: 255 255 255;
-    --border: 188 201 198;
-    --input: 188 201 198;
-    --ring: 0 104 95;
-    --radius: 0.5rem;
-  }
+   /* Premium Dev Tool Scrollbar */
+   ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+   }
+
+   ::-webkit-scrollbar-track {
+      background: transparent;
+   }
+
+   ::-webkit-scrollbar-thumb {
+      background: var(--color-scrollbar-thumb);
+      border-radius: 4px;
+   }
+
+   ::-webkit-scrollbar-thumb:hover {
+      background: var(--color-scrollbar-thumb-hover);
+   }
 }
 
-body {
-  @apply bg-surface text-on-surface font-body;
-  -webkit-user-select: auto;
-  -moz-user-select: auto;
-  -ms-user-select: auto;
-  user-select: auto;
-  /* webhint-disable compat-api/css */
-  -webkit-user-drag: none;
-  /* webhint-enable compat-api/css */
+@layer utilities {
+   .glass-panel {
+      background: var(--color-surface-glass);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--color-border);
+   }
+
+   .luminous-border {
+      border: 1px solid transparent;
+      background:
+         linear-gradient(var(--color-surface), var(--color-surface)) padding-box,
+         linear-gradient(135deg, var(--color-border-hover), transparent, var(--color-border-hover)) border-box;
+   }
+
+   /* Token-driven so display headings stay legible in both themes. The last
+      stop is a tint of primary at very low alpha: enough to warm the heading
+      without dropping contrast on either canvas. */
+   .text-gradient {
+      background-image: linear-gradient(to bottom,
+            var(--color-on-surface) 0%,
+            var(--color-on-surface) 52%,
+            var(--color-secondary) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+   }
+
+   /* Accent words: a slow panning brand gradient. */
+   .text-gradient-accent {
+      background-image: linear-gradient(100deg,
+            var(--color-gradient-a) 0%,
+            var(--color-gradient-b) 35%,
+            var(--color-gradient-c) 70%,
+            var(--color-gradient-a) 100%);
+      background-size: 220% auto;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: gradient-pan 12s linear infinite;
+   }
+
+   /* Primary call to action: brand gradient, brand glow, sheen on hover. */
+   .btn-primary {
+      background-image: linear-gradient(135deg,
+            var(--color-gradient-a) 0%,
+            var(--color-gradient-b) 55%,
+            var(--color-gradient-c) 130%);
+      color: var(--color-primary-foreground);
+      box-shadow: var(--shadow-glow-primary);
+   }
+
+   .btn-primary:hover {
+      filter: brightness(1.06) saturate(1.05);
+      box-shadow: 0 14px 40px var(--color-halo-primary), 0 0 0 1px var(--color-primary);
+   }
+
+   /* Card motion: lift + ambient shadow. Border hover is left to call sites. */
+   .card-lift {
+      transition:
+         transform 0.4s cubic-bezier(0.16, 1, 0.3, 1),
+         box-shadow 0.4s cubic-bezier(0.16, 1, 0.3, 1),
+         background-color 0.3s ease;
+   }
+
+   .card-lift:hover {
+      transform: translateY(-4px);
+      box-shadow: var(--shadow-ambient-hover);
+   }
+
+   /* A hairline gradient ring drawn with a mask, so it follows any radius. */
+   .gradient-ring {
+      position: relative;
+   }
+
+   .gradient-ring::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      padding: 1px;
+      border-radius: inherit;
+      background: linear-gradient(140deg,
+            var(--color-gradient-a),
+            transparent 38%,
+            transparent 62%,
+            var(--color-gradient-c));
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      opacity: 0.45;
+      transition: opacity 0.35s ease;
+      pointer-events: none;
+   }
+
+   .gradient-ring:hover::after,
+   .gradient-ring[data-ring="strong"]::after {
+      opacity: 1;
+   }
+
+   /* Sweeping highlight, used on primary buttons and feature cards. */
+   .shine {
+      position: relative;
+      overflow: hidden;
+      isolation: isolate;
+   }
+
+   .shine::before {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      background: linear-gradient(105deg,
+            transparent 30%,
+            var(--color-shine) 50%,
+            transparent 70%);
+      transform: translateX(-130%);
+      transition: transform 0.85s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+      z-index: 0;
+   }
+
+   .shine:hover::before {
+      transform: translateX(130%);
+   }
+
+   /* Soft radial highlight at the top edge of a card. */
+   .spotlight-top::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 160px;
+      background: radial-gradient(60% 100% at 50% 0%, var(--color-halo-primary), transparent 72%);
+      opacity: 0;
+      transition: opacity 0.45s ease;
+      pointer-events: none;
+   }
+
+   .spotlight-top:hover::before {
+      opacity: 1;
+   }
+
+   .mask-fade-bottom {
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 42%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 42%, transparent 100%);
+   }
 }
 
-img {
-  /* webhint-disable compat-api/css */
-  -webkit-user-drag: none;
-  /* webhint-enable compat-api/css */
-  pointer-events: auto;
-}
-
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
-  @apply font-headline tracking-tight;
-}
-
-::selection {
-  background-color: Highlight;
-  color: HighlightText;
-}
-
-/* ============================================================
-   ACCESSIBILITY — visible keyboard focus, respected motion pref
-   ============================================================ */
-.focus-ring {
-  outline: none;
-}
-
-.focus-ring:focus-visible {
-  outline: var(--focus-ring-width) solid var(--color-focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-
+/* The decorative layer must go completely still when motion is reduced. */
 @media (prefers-reduced-motion: reduce) {
 
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
+   .animate-aurora,
+   .animate-float,
+   .animate-shimmer,
+   .text-gradient-accent {
+      animation: none !important;
+   }
 
-/* ============================================================
-   Glassmorphism Utility (unchanged)
-   ============================================================ */
-.glass {
-  @apply bg-surface-container-lowest/80 backdrop-blur-md;
-}
+   .shine::before {
+      display: none;
+   }
 
-/* Ghost Border Rule: Never 100% opaque (unchanged) */
-.ghost-border {
-  border: 1px solid rgba(188, 201, 198, 0.15);
-}
-
-/* ============================================================
-   Code / API key display treatment (new)
-   Used for masked keys in tables and the one-time "raw key"
-   reveal on creation.
-   ============================================================ */
-.key-display {
-  @apply font-mono text-code bg-surface-container-high text-on-surface;
-  letter-spacing: var(--tracking-code);
-  border-radius: var(--radius-sm);
-  padding: 0.375rem 0.625rem;
-}
-
-/* Momentary confirmation state, e.g. after "Copy" is clicked.
-   Intentionally brief — pair with a ~600ms timeout in JS, not
-   a lingering state. */
-.key-display--flash {
-  outline: var(--focus-ring-width) solid var(--color-flash);
-  outline-offset: 1px;
+   .card-lift:hover {
+      transform: none;
+   }
 }

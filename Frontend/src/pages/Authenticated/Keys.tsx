@@ -1,153 +1,222 @@
-import * as React from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { useState, useEffect, useMemo, useCallback } from "react"
-import { m, AnimatePresence } from "motion/react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/Badge"
 import { Modal } from "@/components/ui/Modal"
-import { Input } from "@/components/ui/Input"
 import { Skeleton } from "@/components/ui/Skeleton"
 import { EmptyState } from "@/components/ui/EmptyState"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
-import { Pagination } from "@/components/ui/Pagination"
-import { Key, Plus, Eye, Ban } from "lucide-react"
+import { SearchInput } from "@/components/ui/SearchInput"
+import { Select } from "@/components/ui/Select"
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog"
+import { PageHeader } from "@/components/Layout/PageHeader"
+import {
+  Table,
+  TableBody,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/Table"
+import { Key, Plus, RefreshCw } from "lucide-react"
 import type { ApiKey } from "@/types"
+import { apiInstance } from "@/lib/axiosInstance"
+import { API_ENDPOINTS } from "@/constants"
 import { KeyTableRow } from "@/components/Authenticated/KeyTableRow"
+import ApiKeyCreationForm from "@/components/auth/ApiKeyCreationForm"
 
-const MOCK_KEYS: ApiKey[] = [
-  { id: "key-1", name: "Production", maskedKey: "tk_live_492x82...a1b2c3", createdAt: "2024-01-15", lastUsedAt: "2024-08-16", scopes: ["keys.read", "keys.write"], status: "active", environment: "live" },
-  { id: "key-2", name: "Staging", maskedKey: "tk_test_9f2k11...d4e5f6", createdAt: "2024-02-01", lastUsedAt: "2024-08-14", scopes: ["keys.read"], status: "active", environment: "test" },
-  { id: "key-3", name: "Legacy", maskedKey: "tk_live_31a4b8...g7h8i9", createdAt: "2023-11-20", lastUsedAt: null, scopes: [], status: "revoked", environment: "live" },
+const STATUS_OPTIONS = [
+  { value: "all", label: "All statuses" },
+  { value: "active", label: "Active" },
+  { value: "revoked", label: "Revoked" },
+  { value: "expired", label: "Expired" },
+  { value: "blacklisted", label: "Blacklisted" },
 ]
 
-function useApiKeys() {
-  const [keys, setKeys] = useState<ApiKey[] | null>(null)
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setKeys(MOCK_KEYS)
-      setLoading(false)
-    }, 800)
-    return () => clearTimeout(timer)
-  }, [])
-  const createKey = useCallback((name: string) => {
-    const newKey: ApiKey = {
-      id: `key-${Date.now()}`,
-      name,
-      maskedKey: "tk_live_9f2k11...new",
-      createdAt: new Date().toISOString().slice(0, 10),
-      lastUsedAt: null,
-      scopes: ["keys.read"],
-      status: "active",
-      environment: "live",
-    }
-    setKeys((prev) => (prev ? [...prev, newKey] : prev))
-    return newKey
-  }, [])
-  const revokeKey = useCallback((id: string) => {
-    setKeys((prev) => (prev ? prev.map((k) => (k.id === id ? { ...k, status: "revoked" } : k)) : prev))
-  }, [])
-  return { keys, loading, createKey, revokeKey }
-}
-
 const Keys = () => {
-  const { keys, loading, createKey, revokeKey } = useApiKeys()
-  const [isCreateOpen, setIsCreateOpen] = useState(false)
-  const [keyName, setKeyName] = useState("")
   const navigate = useNavigate()
+  const [keys, setKeys] = useState<ApiKey[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<ApiKey | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [search, setSearch] = useState("")
+  const [status, setStatus] = useState("all")
 
-  const handleView = useCallback((id: string) => navigate(`/keys/${id}`), [navigate])
-  const handleRevoke = useCallback((id: string) => {
-    revokeKey(id)
-    toast.success("API key revoked")
-  }, [revokeKey])
+  const loadKeys = useCallback(async () => {
+    setLoadError(null)
+    try {
+      const res = await apiInstance.get(API_ENDPOINTS.APIKEY.LIST)
+      setKeys(Array.isArray(res.data?.data) ? (res.data.data as ApiKey[]) : [])
+    } catch (err) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Could not load your API keys."
+      setLoadError(message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
-  const handleCreate = () => {
-    if (!keyName.trim()) return
-    createKey(keyName.trim())
-    setKeyName("")
-    setIsCreateOpen(false)
-    toast.success("API key created")
+  useEffect(() => {
+    void loadKeys()
+  }, [loadKeys])
+
+  const handleView = useCallback(
+    (id: string) => navigate(`/keys/${id}`),
+    [navigate]
+  )
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return
+    setDeleting(true)
+    try {
+      await apiInstance.delete(API_ENDPOINTS.APIKEY.remove(pendingDelete._id))
+      setKeys((prev) => prev.filter((k) => k._id !== pendingDelete._id))
+      toast.success(`Deleted ${pendingDelete.name}`)
+      setPendingDelete(null)
+    } catch (err) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Could not delete the API key."
+      toast.error(message)
+    } finally {
+      setDeleting(false)
+    }
   }
 
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-10 w-32" />
-        </div>
-        {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-12 w-full" />
-        ))}
-      </div>
-    )
-  }
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return keys.filter((k) => {
+      if (status !== "all" && k.keyStatus !== status) return false
+      if (!term) return true
+      return (
+        k.name.toLowerCase().includes(term) ||
+        (k.description ?? "").toLowerCase().includes(term)
+      )
+    })
+  }, [keys, search, status])
+
+  const createButton = (
+    <Button onClick={() => setIsCreateOpen(true)}>
+      <Plus className="h-4 w-4" /> Create key
+    </Button>
+  )
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-h3 font-semibold text-on-surface">API Keys</h1>
-          <p className="text-sm text-secondary">Manage the keys your services use to call Authrix</p>
-        </div>
-        <Button onClick={() => setIsCreateOpen(true)}>
-          <Plus className="h-4 w-4" /> Create key
-        </Button>
-      </div>
+      <PageHeader
+        title="API keys"
+        description="Keys authenticate your services against Authrix. Each key carries its own scopes and IP allow-list."
+        actions={createButton}
+      />
 
-      {!keys || keys.length === 0 ? (
+      {loading ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
+        </div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive-container p-6"
+        >
+          <p className="text-sm text-on-surface">{loadError}</p>
+          <Button variant="outline" className="mt-4" onClick={() => void loadKeys()}>
+            <RefreshCw className="h-4 w-4" /> Try again
+          </Button>
+        </div>
+      ) : keys.length === 0 ? (
         <EmptyState
           icon={<Key className="h-10 w-10" />}
           title="Create your first API key"
           description="API keys let your services authenticate against Authrix. Create one to start integrating."
-          action={<Button onClick={() => setIsCreateOpen(true)}><Plus className="h-4 w-4" /> Create key</Button>}
+          action={createButton}
         />
       ) : (
-        <div className="rounded-lg border border-outline-variant bg-surface-container-lowest">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Key</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead>Last used</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <AnimatePresence>
-                {keys.map((k) => (
+        <>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <SearchInput
+              label="Search API keys by name"
+              value={search}
+              onChange={setSearch}
+              placeholder="Search keys by name"
+            />
+            <Select
+              value={status}
+              onValueChange={setStatus}
+              options={STATUS_OPTIONS}
+              aria-label="Filter by status"
+              className="sm:w-48"
+            />
+          </div>
+
+          {visible.length === 0 ? (
+            <EmptyState
+              icon={<Key className="h-10 w-10" />}
+              title="No keys match those filters"
+              description="Try a different search term or clear the status filter."
+              action={
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setSearch("")
+                    setStatus("all")
+                  }}
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Key</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="hidden sm:table-cell">Environment</TableHead>
+                  <TableHead className="hidden md:table-cell">Created</TableHead>
+                  <TableHead className="hidden lg:table-cell">Last used</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.map((k) => (
                   <KeyTableRow
-                    key={k.id}
+                    key={k._id}
                     apiKey={k}
                     onView={handleView}
-                    onRevoke={handleRevoke}
+                    onDelete={setPendingDelete}
                   />
                 ))}
-              </AnimatePresence>
-            </TableBody>
-          </Table>
-        </div>
+              </TableBody>
+            </Table>
+          )}
+        </>
       )}
 
-      <Modal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} title="Create API key" description="A new key with read access will be created.">
-        <div className="space-y-4">
-          <Input
-            label="Key name"
-            value={keyName}
-            onChange={(e) => setKeyName(e.target.value)}
-            placeholder="e.g. Production"
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setIsCreateOpen(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!keyName.trim()}>Create key</Button>
-          </div>
-        </div>
+      <Modal
+        isOpen={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        title="Create API key"
+        description="Choose the scopes this key needs. You will see the key once."
+        size="lg"
+      >
+        <ApiKeyCreationForm
+          onClose={() => setIsCreateOpen(false)}
+          onSuccess={() => void loadKeys()}
+        />
       </Modal>
+
+      <ConfirmDialog
+        isOpen={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        title={`Delete ${pendingDelete?.name ?? "this key"}?`}
+        description="Services using this key will start receiving rejections immediately. This cannot be undone."
+        confirmText={deleting ? "Deleting…" : "Delete key"}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

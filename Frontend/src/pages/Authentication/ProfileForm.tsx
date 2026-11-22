@@ -6,6 +6,7 @@ import { authStore } from '@/lib/zustandStore';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 import { USERNAME_REGEX, BIO_MAX_LENGTH, API_ENDPOINTS } from '@/constants';
+import { serverMessage } from '@/lib/adminApi';
 
 type AvatarType = 'upload' | 'url';
 
@@ -72,13 +73,13 @@ const ProfileForm = () => {
 
     const usernameRegex = USERNAME_REGEX;
     if (!usernameRegex.test(username)) {
-      toast.error('Username must start with a letter and contain only letters, numbers, hyphens, and underscores (5-30 characters)');
+      toast.error('Username must start with a letter and contain only letters, numbers, hyphens and underscores (3-40 characters)');
       return;
     }
 
     setUsernameLoading(true);
     try {
-      const response = await apiInstance.patch(API_ENDPOINTS.AUTH.ACCOUNT_UPDATE, {
+      const response = await apiInstance.patch(API_ENDPOINTS.AUTH.ACCOUNT, {
         fieldToUpdate: 'username',
         newValue: username,
         password: usernamePassword
@@ -87,7 +88,7 @@ const ProfileForm = () => {
       toast.success(response.data?.message || 'Username updated successfully!');
       setUsernamePassword('');
     } catch (error: unknown) {
-      toast.error((error as any).response?.data?.message || 'Failed to update username');
+      toast.error(serverMessage(error, 'Failed to update username'));
     } finally {
       setUsernameLoading(false);
     }
@@ -133,8 +134,7 @@ const ProfileForm = () => {
         navigate('/profile');
       }
     } catch (error: unknown) {
-      toast.error((error as any).response?.data?.message || 'Failed to update profile. Please try again.');
-      console.error('Error updating profile:', error);
+      toast.error(serverMessage(error, 'Failed to update profile. Please try again.'));
     } finally {
       setLoading(false);
     }

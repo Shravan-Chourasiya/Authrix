@@ -1,103 +1,147 @@
 import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/Input"
+import { AuthLayout } from "@/components/Layout/AuthLayout"
+import { apiInstance } from "@/lib/axiosInstance"
+import {
+  API_ENDPOINTS,
+  PASSWORD_MIN_LENGTH,
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  USERNAME_REGEX,
+} from "@/constants"
 
 const Signup = () => {
-  const [name, setName] = useState("")
+  const [username, setUsername] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const navigate = useNavigate()
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setError(null)
+
+    const name = username.trim()
+    if (!USERNAME_REGEX.test(name)) {
+      setError(
+        `Username must start with a letter and be ${USERNAME_MIN_LENGTH}-${USERNAME_MAX_LENGTH} characters (letters, numbers, hyphens and underscores).`
+      )
+      return
+    }
+    if (password.length < PASSWORD_MIN_LENGTH) {
+      setError(`Password must be at least ${PASSWORD_MIN_LENGTH} characters.`)
+      return
+    }
     if (password !== confirmPassword) {
       setError("Passwords do not match")
       return
     }
-    setLoading(true)
-    // Mock signup
-    await new Promise((r) => setTimeout(r, 1000))
-    toast.success("Account created. Check your email for verification.")
-    navigate("/verify-email")
-    setLoading(false)
+
+    try {
+      setLoading(true)
+      // The backend's register schema is exactly { username, email, password };
+      // it responds by emailing a verification OTP.
+      await apiInstance.post(API_ENDPOINTS.AUTH.REGISTER, {
+        username: name,
+        email: email.trim(),
+        password,
+      })
+      toast.success("Account created. Check your email for the verification code.")
+      navigate("/verify-email", { state: { email: email.trim() } })
+    } catch (err) {
+      setError(
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Could not create your account."
+      )
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
-    <div className="flex items-center justify-center min-h-screen px-6 py-8">
-      <div className="w-full max-w-md space-y-8">
-        <div className="text-center">
-          <span className="inline-block px-3 py-1 bg-primary-container text-on-primary text-xs font-medium rounded-full">
-            Authrix
-          </span>
-          <h1 className="mt-5 text-h3 font-semibold text-on-surface text-center">
-            Create your account
-          </h1>
-          <p className="mt-2 text-sm text-secondary">Start authenticating your APIs</p>
+    <AuthLayout
+      title="Create your account"
+      description="Start authenticating your APIs with Authrix."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link to="/login" className="font-medium text-primary hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <form className="space-y-5" onSubmit={handleSubmit} noValidate>
+        <Input
+          type="text"
+          label="Username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          placeholder="jane-doe"
+          autoComplete="username"
+          hint={`${USERNAME_MIN_LENGTH}-${USERNAME_MAX_LENGTH} characters, starting with a letter.`}
+          required
+        />
+
+        <Input
+          type="email"
+          label="Email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="jane@company.com"
+          autoComplete="email"
+          required
+        />
+
+        <div className="relative">
+          <Input
+            type={showPassword ? "text" : "password"}
+            label="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="new-password"
+            hint={`At least ${PASSWORD_MIN_LENGTH} characters.`}
+            required
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((v) => !v)}
+            className="absolute right-2 top-8 rounded px-2 py-1 text-xs font-medium text-secondary hover:text-on-surface"
+            aria-pressed={showPassword}
+          >
+            {showPassword ? "Hide" : "Show"}
+          </button>
         </div>
 
-        <div className="rounded-3xl bg-surface-container-low p-8 shadow-sm">
-          {error && (
-            <div className="mb-4 p-3 bg-destructive-container text-sm text-destructive rounded-lg">
-              {error}
-            </div>
-          )}
+        <Input
+          type={showPassword ? "text" : "password"}
+          label="Confirm password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          autoComplete="new-password"
+          required
+        />
 
-          <form className="space-y-5" onSubmit={handleSubmit}>
-            <Input
-              type="text"
-              label="Full name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Jane Doe"
-              required
-            />
-
-            <Input
-              type="email"
-              label="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="jane@company.com"
-              required
-            />
-
-            <Input
-              type="password"
-              label="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              required
-            />
-
-            <Input
-              type="password"
-              label="Confirm password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="••••••••"
-              required
-            />
-
-            <Button type="submit" disabled={loading} className="w-full">
-              {loading ? "Creating account..." : "Create account"}
-            </Button>
-          </form>
-
-          <p className="mt-6 text-sm text-center text-secondary">
-            Already have an account?{" "}
-            <a href="/login" className="font-medium text-primary hover:underline">
-              Sign in
-            </a>
+        {error && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive-container p-3 text-sm text-on-surface"
+          >
+            {error}
           </p>
-        </div>
-      </div>
-    </div>
+        )}
+
+        <Button type="submit" disabled={loading} className="w-full">
+          {loading ? "Creating account…" : "Create account"}
+        </Button>
+      </form>
+    </AuthLayout>
   )
 }
 
