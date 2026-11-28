@@ -1,0 +1,13 @@
+.env*
+!.env.example
+node_modules/
+*agent*.md
+*.txt
+routes.md
+errors.md
+statuscodes.md
+session*.md
+dbresetScript.ts
+dist/*
+scripts/
+metrics-pipeline-guide.md

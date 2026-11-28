@@ -1,0 +1,1575 @@
+openapi: 3.0.3
+info:
+  title: Authrix Backend
+  version: 1.0.0
+  description: OpenAPI spec for Authrix — an auth + RBAC backend for developers.
+servers:
+  - url: http://localhost:3000
+    description: Local development server
+tags:
+  - name: Auth
+    description: Authentication, account, and password routes
+  - name: General
+    description: Public and utility routes
+  - name: Subscription
+    description: Subscription purchase and payment routes
+  - name: Api Keys
+    description: API key management routes
+  - name: Client Admin
+    description: Tenant-scoped end-user administration routes
+  - name: Client Auth
+    description: Tenant-scoped end-user authentication and session routes
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              username: demo_user
+              email: demo@example.com
+              password: Password123!
+      responses:
+        '201':
+          description: User registered
+        '409':
+          description: Email already in use
+  /api/v1/auth/verify:
+    post:
+      tags: [Auth]
+      summary: Verify email or password reset OTP
+      parameters:
+        - in: query
+          name: purpose
+          required: true
+          schema:
+            type: string
+          description: Verification purpose value such as ve-em-or, ve-em-up, re-pa, or ac-re
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyRequest'
+            example:
+              otp: '123456'
+              email: demo@example.com
+      responses:
+        '200':
+          description: OTP verified
+        '400':
+          description: Invalid OTP or purpose
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: demo@example.com
+              password: Password123!
+      responses:
+        '200':
+          description: Logged in
+        '403':
+          description: Invalid credentials or account state
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout current session
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: Logged out
+        '400':
+          description: Refresh token missing or invalid
+  /api/v1/auth/account/update:
+    patch:
+      tags: [Auth]
+      summary: Update account details
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDetailsRequest'
+            example:
+              fieldToUpdate: username
+              newValue: new_username
+              password: Password123!
+      responses:
+        '200':
+          description: Update initiated or completed
+  /api/v1/auth/profile/update:
+    patch:
+      tags: [Auth]
+      summary: Update user profile
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProfileUpdateRequest'
+            example:
+              newValue:
+                firstName: Jane
+                lastName: Doe
+                country: India
+      responses:
+        '200':
+          description: Profile updated
+  /api/v1/auth/account/delete:
+    delete:
+      tags: [Auth]
+      summary: Schedule account deletion
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Account scheduled for deletion
+  /api/v1/auth/account/recover:
+    patch:
+      tags: [Auth]
+      summary: Recover a deleted account
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Recovery OTP sent
+  /api/v1/auth/account/info:
+    get:
+      tags: [Auth]
+      summary: Get current account info
+      security:
+        - accessCookie: []
+      responses:
+        '200':
+          description: Account details fetched
+  /api/v1/auth/account/2fa/enable:
+    post:
+      tags: [Auth]
+      summary: Start authenticator-app setup
+      security:
+        - accessCookie: []
+      responses:
+        '201':
+          description: Setup QR code returned; secret is stored encrypted
+  /api/v1/auth/account/2fa/confirm:
+    post:
+      tags: [Auth]
+      summary: Confirm authenticator-app setup
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+      responses:
+        '200':
+          description: 2FA enabled; ten backup codes are returned once
+  /api/v1/auth/account/2fa/verify:
+    post:
+      tags: [Auth]
+      summary: Complete login with a TOTP or backup code
+      security:
+        - tempTokenCookie: []
+          deviceCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [token]
+                  properties:
+                    token:
+                      type: string
+                      pattern: '^[0-9]{6}$'
+                - type: object
+                  required: [backupCode]
+                  properties:
+                    backupCode:
+                      type: string
+                      pattern: '^[0-9a-fA-F]{12}$'
+      responses:
+        '200':
+          description: Login completed
+        '401':
+          description: Invalid, expired, or previously used code
+  /api/v1/auth/account/2fa/disable:
+    post:
+      tags: [Auth]
+      summary: Disable 2FA after password and TOTP re-authentication
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, token]
+              properties:
+                password:
+                  type: string
+                token:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+      responses:
+        '200':
+          description: 2FA disabled
+        '401':
+          description: Password invalid or TOTP invalid/replayed
+  /api/v1/auth/account/2fa/backup-codes/regenerate:
+    post:
+      tags: [Auth]
+      summary: Regenerate backup codes after password and TOTP verification
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, token]
+              properties:
+                password:
+                  type: string
+                token:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+      responses:
+        '200':
+          description: New backup codes returned once; previous codes invalidated
+        '401':
+          description: Password invalid or TOTP invalid/replayed
+  /api/v1/auth/forgot-password/init:
+    post:
+      tags: [Auth]
+      summary: Initiate forgot password flow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+            example:
+              email: demo@example.com
+      responses:
+        '200':
+          description: OTP sent
+  /api/v1/auth/forgot-password/update:
+    post:
+      tags: [Auth]
+      summary: Finish forgot password flow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordUpdateRequest'
+            example:
+              userId: 64f000000000000000000001
+              userEmail: demo@example.com
+              newPassword: NewPassword123!
+      responses:
+        '200':
+          description: Password updated
+  /api/v1/auth/token/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh access token
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: Access token refreshed
+  /api/v1/auth/resend-otp:
+    post:
+      tags: [Auth]
+      summary: Resend OTP for a purpose
+      parameters:
+        - in: query
+          name: purpose
+          required: true
+          schema:
+            type: string
+          description: resend purpose value used by the backend
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+            example:
+              email: demo@example.com
+      responses:
+        '200':
+          description: OTP resent
+
+  /api/v1/client/auth/register:
+    post:
+      tags: [Client Auth]
+      summary: Register an end user
+      description: Requires the tenant API key. The response is intentionally generic to prevent email enumeration.
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, email, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 30
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Generic registration/verification response
+  /api/v1/client/auth/login:
+    post:
+      tags: [Client Auth]
+      summary: Sign in an end user
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: User and tenant-scoped access/refresh tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [user, accessToken, refreshToken, expiresIn]
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/ClientAuthUser'
+                      accessToken:
+                        type: string
+                      refreshToken:
+                        type: string
+                      expiresIn:
+                        type: integer
+                        example: 900
+        '401':
+          description: Invalid email or password
+  /api/v1/client/auth/token/refresh:
+    post:
+      tags: [Client Auth]
+      summary: Rotate an end-user refresh token
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Rotated refresh and access tokens
+        '401':
+          description: Invalid, expired, or reused refresh token
+  /api/v1/client/auth/token/verify:
+    post:
+      tags: [Client Auth]
+      summary: Introspect an end-user access token
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accessToken]
+              properties:
+                accessToken:
+                  type: string
+      responses:
+        '200':
+          description: Token activity and tenant/user claims; inactive or cross-tenant tokens return active false
+  /api/v1/client/auth/logout:
+    post:
+      tags: [Client Auth]
+      summary: Revoke an end-user session
+      description: Requires the tenant API key and a bearer access token. Set everywhere true to revoke all of the authenticated user's sessions.
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              anyOf:
+                - required: [refreshToken]
+                - required: [everywhere]
+                  properties:
+                    everywhere:
+                      type: boolean
+                      enum: [true]
+              properties:
+                refreshToken:
+                  type: string
+                everywhere:
+                  type: boolean
+      responses:
+        '200':
+          description: Session revoked
+        '401':
+          description: Missing or inactive access token/session
+  /api/v1/client/auth/account/password:
+    post:
+      tags: [Client Auth]
+      summary: Start an authenticated password change
+      description: Requires the tenant API key and bearer access token. OTP verification completes the password change.
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [oldPassword]
+              properties:
+                oldPassword:
+                  type: string
+      responses:
+        '200':
+          description: Verification code sent to the authenticated user's email
+  /api/v1/client/auth/account/username:
+    patch:
+      tags: [Client Auth]
+      summary: Update the authenticated user's username
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newUsername]
+              properties:
+                newUsername:
+                  type: string
+                  minLength: 3
+                  maxLength: 30
+      responses:
+        '200':
+          description: Username updated
+  /api/v1/client/auth/account/email:
+    post:
+      tags: [Client Auth]
+      summary: Start a verified email change
+      description: Requires the tenant API key and bearer access token. The change requires OTP verification at both the current and new addresses.
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, newEmail]
+              properties:
+                password:
+                  type: string
+                newEmail:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Verification code sent to the current email
+  /api/v1/client/auth/account:
+    delete:
+      tags: [Client Auth]
+      summary: Schedule deletion of the authenticated user's account
+      security:
+        - apiKeyHeader: []
+          bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Account deletion scheduled and active sessions revoked
+  /api/v1/client/auth/password/forgot:
+    post:
+      tags: [Client Auth]
+      summary: Request a password-reset OTP
+      description: Requires the tenant API key. The response is generic to prevent email enumeration.
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Generic response whether or not the email is registered
+  /api/v1/client/auth/otp/resend:
+    post:
+      tags: [Client Auth]
+      summary: Resend an end-user OTP
+      description: Requires the tenant API key. Bearer access tokens are additionally required for purposes ve-em-cu, ve-em-up, and up-pa.
+      security:
+        - apiKeyHeader: []
+      parameters:
+        - in: query
+          name: purpose
+          required: true
+          schema:
+            type: string
+            enum: [ve-em-or, ve-em-cu, ve-em-up, fr-pa, up-pa, ac-re]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: OTP resend accepted
+        '400':
+          description: Invalid purpose or no pending authenticated OTP action
+  /api/v1/client/auth/account/recover:
+    post:
+      tags: [Client Auth]
+      summary: Request recovery of a scheduled-for-deletion account
+      description: Requires the tenant API key. The response is generic to prevent email enumeration.
+      security:
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Generic recovery response
+  /api/v1/client/auth/otp/verify:
+    post:
+      tags: [Client Auth]
+      summary: Verify an end-user OTP
+      description: Requires the tenant API key. Bearer access tokens are additionally required for purposes ve-em-cu, ve-em-up, and up-pa; registration verification, forgot-password, and recovery remain unauthenticated.
+      security:
+        - apiKeyHeader: []
+      parameters:
+        - in: query
+          name: purpose
+          required: true
+          schema:
+            type: string
+            enum: [ve-em-or, ve-em-cu, ve-em-up, fr-pa, up-pa, ac-re]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - type: object
+                  additionalProperties: false
+                  required: [email, otp]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                - type: object
+                  additionalProperties: false
+                  required: [otp]
+                  properties:
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                - type: object
+                  additionalProperties: false
+                  required: [newEmail, otp]
+                  properties:
+                    newEmail:
+                      type: string
+                      format: email
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                - type: object
+                  additionalProperties: false
+                  required: [email, otp, newPassword]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                    newPassword:
+                      type: string
+                - type: object
+                  additionalProperties: false
+                  required: [otp, newPassword]
+                  properties:
+                    otp:
+                      type: string
+                      pattern: '^\d{6}$'
+                    newPassword:
+                      type: string
+      responses:
+        '200':
+          description: OTP verified and purpose-specific action completed
+        '400':
+          description: Invalid or expired OTP
+        '401':
+          description: Bearer token required for authenticated OTP purposes
+
+  /api/v1/client/admin/users:
+    get:
+      tags: [Client Admin]
+      summary: List tenant users with cursor pagination
+      description: Requires an API key and a refresh-token session owned by that key.
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      responses:
+        '200':
+          description: Tenant users and the next cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [items, nextCursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                      nextCursor:
+                        type: string
+                        nullable: true
+        '400':
+          description: Invalid pagination query
+        '403':
+          description: Session does not own the API key
+    post:
+      tags: [Client Admin]
+      summary: Create a tenant user
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newUserData]
+              properties:
+                newUserData:
+                  type: object
+                  additionalProperties: false
+                  required: [email, username, password]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    username:
+                      type: string
+                      minLength: 3
+                      maxLength: 40
+                    password:
+                      type: string
+                      minLength: 8
+                    role:
+                      type: string
+                      enum: [admin, moderator, user]
+                    status:
+                      type: string
+                      enum: [active, suspended]
+                    profile:
+                      $ref: '#/components/schemas/ClientUserProfile'
+      responses:
+        '201':
+          description: User created; sensitive fields are omitted
+        '400':
+          description: Invalid request or forbidden fields supplied
+        '403':
+          description: Session does not own the API key
+  /api/v1/client/admin/users/filter:
+    get:
+      tags: [Client Admin]
+      summary: Filter tenant users by status with cursor pagination
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: query
+          name: status
+          required: true
+          schema:
+            type: string
+            enum: [active, inactive, suspended, pending, deleted, blacklisted]
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      responses:
+        '200':
+          description: Filtered tenant users and the next cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [items, nextCursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                      nextCursor:
+                        type: string
+                        nullable: true
+        '400':
+          description: Invalid status or pagination query
+        '403':
+          description: Session does not own the API key
+  /api/v1/client/admin/users/{userId}:
+    parameters:
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F]{24}$'
+    patch:
+      tags: [Client Admin]
+      summary: Update editable tenant-user fields
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userNewData]
+              properties:
+                userNewData:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    username:
+                      type: string
+                    role:
+                      type: string
+                      enum: [admin, moderator, user]
+                    status:
+                      type: string
+                      enum: [active, suspended]
+                    profile:
+                      $ref: '#/components/schemas/ClientUserProfile'
+      responses:
+        '200':
+          description: User updated
+        '400':
+          description: Invalid request or forbidden fields supplied
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+    delete:
+      tags: [Client Admin]
+      summary: Schedule deletion of a tenant user
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      responses:
+        '200':
+          description: User deletion scheduled
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+  /api/v1/client/admin/users/{userId}/password:
+    patch:
+      tags: [Client Admin]
+      summary: Change a tenant user's password
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newPassword]
+              properties:
+                newPassword:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Password changed; password fields are omitted
+        '400':
+          description: Invalid or previously used password
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+  /api/v1/client/admin/users/{userId}/status:
+    patch:
+      tags: [Client Admin]
+      summary: Blacklist or unblacklist a tenant user
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action:
+                      type: string
+                      enum: [blacklist]
+                    blackListReason:
+                      type: string
+                      maxLength: 500
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action:
+                      type: string
+                      enum: [unblacklist]
+      responses:
+        '200':
+          description: User status updated
+        '400':
+          description: Invalid status action
+        '403':
+          description: Session does not own the API key
+        '404':
+          description: User not found in this tenant
+
+  /api/v1/client/admin/database/postgres:
+    post:
+      tags: [Client Admin]
+      summary: Configure a Pro tenant PostgreSQL database
+      description: Requires an API key and an owner session belonging to that key. The URL is tested before it is encrypted and saved; the URL is never returned. This changes storage routing but does not migrate existing user records.
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [connectionString]
+              properties:
+                connectionString:
+                  type: string
+                  format: uri
+                  minLength: 1
+                  maxLength: 2048
+                  description: PostgreSQL URL whose host resolves only to public IPv4 addresses and supports verified TLS.
+      responses:
+        '200':
+          description: Connection tested and encrypted URL saved; the response contains no connection URL
+        '400':
+          description: Invalid URL or connection test failed
+        '403':
+          description: Active Pro subscription or owner session is required
+        '404':
+          description: Tenant owner account not found
+    delete:
+      tags: [Client Admin]
+      summary: Remove a Pro tenant PostgreSQL database configuration
+      description: Requires an API key and an owner session belonging to that key. The tenant returns to dedicated MongoDB storage; existing PostgreSQL records are not migrated.
+      security:
+        - apiKeyHeader: []
+          refreshCookie: []
+      responses:
+        '200':
+          description: PostgreSQL configuration removed; MongoDB storage will be selected
+        '403':
+          description: Owner session does not own the API key
+        '404':
+          description: Tenant owner account not found
+
+  /api/v1/is-user:
+    get:
+      tags: [General]
+      summary: Check whether the current token belongs to an active user
+      security:
+        - accessCookie: []
+      responses:
+        '200':
+          description: User state returned
+  /api/v1/health:
+    get:
+      tags: [General]
+      summary: Health check
+      responses:
+        '200':
+          description: Service is healthy
+  /api/v1/contact-us:
+    post:
+      tags: [General]
+      summary: Send contact us email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactUsRequest'
+            example:
+              name: Demo User
+              email: demo@example.com
+              message: Hello, I need help with my account.
+      responses:
+        '200':
+          description: Message sent
+  /api/v1/check-username:
+    get:
+      tags: [General]
+      summary: Check whether a username is available
+      parameters:
+        - in: query
+          name: username
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Username available
+        '409':
+          description: Username already taken
+
+  /api/v1/subscription/order:
+    post:
+      tags: [Subscription]
+      summary: Create a subscription order
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BuySubscriptionRequest'
+            example:
+              subscriptionPlanDetails:
+                planName: Pro
+                price: 15
+                duration: 12
+                autoRenewStatus: true
+      responses:
+        '200':
+          description: Razorpay order created; the active subscription is unchanged
+        '400':
+          description: Invalid plan selection or downgrade
+  /api/v1/subscription/order/verify:
+    post:
+      tags: [Subscription]
+      summary: Verify a subscription payment
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyPaymentRequest'
+            example:
+              razorpayOrderId: order_abcdefghijklmn
+              razorpayPaymentId: pay_abcdefghijklmn
+              razorpaySignature: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      responses:
+        '200':
+          description: Payment verified and subscription activated
+        '400':
+          description: Invalid signature or Razorpay payment details
+        '409':
+          description: Order already processed or does not belong to the caller
+        '502':
+          description: Razorpay payment could not be confirmed
+  /api/v1/subscription/webhook:
+    post:
+      tags: [Subscription]
+      summary: Process Razorpay payment webhooks
+      parameters:
+        - in: header
+          name: x-razorpay-signature
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, payload]
+              properties:
+                event:
+                  type: string
+                  enum: [payment.captured, payment.failed]
+                payload:
+                  type: object
+                  additionalProperties: true
+            example:
+              event: payment.captured
+              payload:
+                payment:
+                  entity:
+                    id: pay_abcdefghijklmn
+                    order_id: order_abcdefghijklmn
+                    amount: 1500
+                    status: captured
+                    method: card
+      responses:
+        '200':
+          description: Webhook accepted (including duplicate events)
+        '401':
+          description: Missing or invalid Razorpay signature
+
+  /api/v1/api-keys/create/apikey:
+    post:
+      tags: [Api Keys]
+      summary: Create a new API key
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApiKeyRequest'
+            example:
+              name: My Service Key
+              description: Key for external service integration
+              env: development
+              scopes: [read, write]
+              allowedIPs: [127.0.0.1]
+      responses:
+        '201':
+          description: API key created
+  /api/v1/api-keys/list/apikeys:
+    get:
+      tags: [Api Keys]
+      summary: List API keys for the current user
+      security:
+        - accessCookie: []
+      responses:
+        '200':
+          description: API keys returned
+  /api/v1/api-keys/revoke/{keyId}:
+    post:
+      tags: [Api Keys]
+      summary: Revoke an API key
+      security:
+        - accessCookie: []
+      parameters:
+        - in: path
+          name: keyId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: API key revoked
+  /api/v1/api-keys/update:
+    patch:
+      tags: [Api Keys]
+      summary: Update an API key
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateApiKeyRequest'
+      responses:
+        '200':
+          description: API key updated
+  /api/v1/api-keys/update/name:
+    patch:
+      tags: [Api Keys]
+      summary: Update API key name
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateApiNameRequest'
+      responses:
+        '200':
+          description: API key name updated
+  /api/v1/api-keys/update/scopes:
+    patch:
+      tags: [Api Keys]
+      summary: Update API key scopes
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateApiScopesRequest'
+      responses:
+        '200':
+          description: API key scopes updated
+  /api/v1/api-keys/update/ips:
+    patch:
+      tags: [Api Keys]
+      summary: Update API key IP whitelist
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateApiIPsRequest'
+      responses:
+        '200':
+          description: API key IPs updated
+  /api/v1/api-keys/delete/{keyId}:
+    delete:
+      tags: [Api Keys]
+      summary: Delete an API key
+      security:
+        - accessCookie: []
+      parameters:
+        - in: path
+          name: keyId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: API key deleted
+
+components:
+  securitySchemes:
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+    accessCookie:
+      type: apiKey
+      in: cookie
+      name: acToken
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: rfToken
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    tempTokenCookie:
+      type: apiKey
+      in: cookie
+      name: tempToken
+    deviceCookie:
+      type: apiKey
+      in: cookie
+      name: devid
+  schemas:
+    ClientAuthUser:
+      type: object
+      required: [id, email, role, profile]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+        role:
+          type: string
+          enum: [admin, moderator, user]
+        profile:
+          type: object
+    ClientUserProfile:
+      type: object
+      additionalProperties: false
+      properties:
+        firstName:
+          type: string
+          maxLength: 50
+        lastName:
+          type: string
+          maxLength: 50
+        avatarUrl:
+          type: string
+          format: uri
+        bio:
+          type: string
+          maxLength: 500
+        dateOfBirth:
+          type: string
+          format: date-time
+        phoneNumber:
+          type: string
+          pattern: '^\+?[1-9]\d{1,14}$'
+    RegisterRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    VerifyRequest:
+      type: object
+      required: [otp, email]
+      properties:
+        otp:
+          type: string
+        email:
+          type: string
+          format: email
+    UpdateDetailsRequest:
+      type: object
+      required: [fieldToUpdate, newValue, password]
+      properties:
+        fieldToUpdate:
+          type: string
+          enum: [username, email, password]
+        newValue:
+          oneOf:
+            - type: string
+            - type: object
+        password:
+          type: string
+    ProfileUpdateRequest:
+      type: object
+      properties:
+        newValue:
+          type: object
+          additionalProperties: true
+        file:
+          type: string
+          format: binary
+    ForgotPasswordUpdateRequest:
+      type: object
+      required: [userId, userEmail, newPassword]
+      properties:
+        userId:
+          type: string
+        userEmail:
+          type: string
+          format: email
+        newPassword:
+          type: string
+    ContactUsRequest:
+      type: object
+      required: [name, email, message]
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        message:
+          type: string
+    BuySubscriptionRequest:
+      type: object
+      required: [subscriptionPlanDetails]
+      properties:
+        subscriptionPlanDetails:
+          type: object
+          required: [planName, price, duration, autoRenewStatus]
+          properties:
+            planName:
+              type: string
+              enum: [Free, Basic, Pro]
+            price:
+              type: number
+            duration:
+              type: number
+            autoRenewStatus:
+              type: boolean
+    VerifyPaymentRequest:
+      type: object
+      required: [razorpayOrderId, razorpayPaymentId, razorpaySignature]
+      properties:
+        razorpayOrderId:
+          type: string
+          pattern: '^order_[A-Za-z0-9]{14,}$'
+        razorpayPaymentId:
+          type: string
+          pattern: '^pay_[A-Za-z0-9]{14,}$'
+        razorpaySignature:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+    CreateApiKeyRequest:
+      type: object
+      required: [name, env, scopes, allowedIPs]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        env:
+          type: string
+          enum: [production, development, test]
+        scopes:
+          type: array
+          items:
+            type: string
+        allowedIPs:
+          type: array
+          items:
+            type: string
+    UpdateApiKeyRequest:
+      type: object
+      required: [keyId, keyUpdatesDetails]
+      properties:
+        keyId:
+          type: string
+        keyUpdatesDetails:
+          type: object
+          additionalProperties: true
+    UpdateApiNameRequest:
+      type: object
+      required: [keyId, newName]
+      properties:
+        keyId:
+          type: string
+        newName:
+          type: string
+    UpdateApiScopesRequest:
+      type: object
+      required: [keyId, newScopes]
+      properties:
+        keyId:
+          type: string
+        newScopes:
+          type: array
+          items:
+            type: string
+    UpdateApiIPsRequest:
+      type: object
+      required: [keyId, newIPs]
+      properties:
+        keyId:
+          type: string
+        newIPs:
+          type: array
+          items:
+            type: string
